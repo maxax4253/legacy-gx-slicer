@@ -4,10 +4,16 @@ import Foundation
 /// A printer found on the network.
 public struct FoundPrinter: Identifiable, Hashable, Sendable {
     public var host: String
-    /// The name the printer gave, if it answered the discovery message.
+    /// The printer's name: from its discovery answer, or from asking it (M115).
     public var name: String?
+    /// Its machine type, when it was asked (M115).
+    public var type: String? = nil
     public var port: UInt16
     public var id: String { "\(host):\(port)" }
+
+    public init(host: String, name: String?, type: String? = nil, port: UInt16) {
+        self.host = host; self.name = name; self.type = type; self.port = port
+    }
 
     public var title: String { name.map { "\($0) – \(host)" } ?? host }
 }
@@ -17,8 +23,9 @@ public struct FoundPrinter: Identifiable, Hashable, Sendable {
 /// 1. Discovery message: the same "who's there?" datagram FlashPrint sends to the multicast
 ///    group 225.0.0.9, port 19000. Printers answer with their name.
 /// 2. If routers block that: a quick check of every address on this Mac's own subnet for
-///    something accepting connections on the printer port 8899. This only opens and closes a
-///    connection. Nothing is sent, so nothing on the printer can change.
+///    something accepting connections on the printer port 8899. Each one that does is then asked
+///    what it is (M115, read-only), so the list shows real names and leaves out anything that
+///    isn't a printer. Nothing on a printer can change.
 public enum PrinterDiscovery {
     public static let multicastGroup = "225.0.0.9"
     public static let discoveryPort: UInt16 = 19000
@@ -34,13 +41,35 @@ public enum PrinterDiscovery {
                               targets: [Target] = [Target(host: multicastGroup, port: discoveryPort),
                                                    Target(host: "255.255.255.255", port: discoveryPort)],
                               scanSubnet: Bool = true,
-                              printerPort: UInt16 = VoxelProtocol.port) async -> [FoundPrinter] {
+                              printerPort: UInt16 = VoxelProtocol.port,
+                              skipAsking: Set<String> = []) async -> [FoundPrinter] {
         async let answered = Task.detached { ask(targets: targets, seconds: seconds) }.value
         async let scanned = scanSubnet ? Task.detached { scan(port: printerPort, seconds: min(seconds, 1.5)) }.value : []
         var byHost = [String: FoundPrinter]()
-        for host in await scanned { byHost[host] = FoundPrinter(host: host, name: nil, port: printerPort) }
         for (host, name) in await answered { byHost[host] = FoundPrinter(host: host, name: name, port: printerPort) }
+        // Ask the hosts that only showed up in the scan what they are, all at once.
+        let unknown = await scanned.filter { byHost[$0] == nil }
+        await withTaskGroup(of: FoundPrinter?.self) { group in
+            for host in unknown {
+                group.addTask {
+                    // The printer the app is already talking to: don't disturb it, just list it.
+                    if skipAsking.contains(host) { return FoundPrinter(host: host, name: nil, port: printerPort) }
+                    guard let info = VoxelClient.identify(host: host, port: printerPort) else { return nil }
+                    return FoundPrinter(host: host, name: info.name ?? info.type, type: info.type, port: printerPort)
+                }
+            }
+            for await f in group { if let f { byHost[f.host] = f } }
+        }
         return byHost.values.sorted { ($0.name == nil ? 1 : 0, $0.host) < ($1.name == nil ? 1 : 0, $1.host) }
+    }
+
+    /// Asks one address directly (for "Add by IP address"). nil if no printer answers there.
+    public static func lookUp(host: String, port: UInt16 = VoxelProtocol.port) async -> FoundPrinter? {
+        await Task.detached {
+            VoxelClient.identify(host: host, port: port, timeout: 4).map {
+                FoundPrinter(host: host, name: $0.name ?? $0.type, type: $0.type, port: port)
+            }
+        }.value
     }
 
     // MARK: Discovery message

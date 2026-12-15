@@ -95,7 +95,19 @@ final class AppState {
     let printer = PrinterController()
     /// The printer's IP address, remembered between launches.
     var printerIP: String = UserDefaults.standard.string(forKey: "printerIP") ?? "10.10.100.254" {
-        didSet { UserDefaults.standard.set(printerIP, forKey: "printerIP") }
+        didSet {
+            UserDefaults.standard.set(printerIP, forKey: "printerIP")
+            if oldValue != printerIP { foundCameraPort = nil }
+        }
+    }
+    /// The printer to reconnect to at launch (by address, or by name if its address changed).
+    /// nil until a real printer has been connected once.
+    var rememberedPrinterName: String? = UserDefaults.standard.string(forKey: "printerName") {
+        didSet { UserDefaults.standard.set(rememberedPrinterName, forKey: "printerName") }
+    }
+    var remembersPrinter: Bool = UserDefaults.standard.object(forKey: "rememberPrinter") as? Bool
+        ?? (UserDefaults.standard.string(forKey: "printerIP") != nil) {   // connected before this setting existed
+        didSet { UserDefaults.standard.set(remembersPrinter, forKey: "rememberPrinter") }
     }
     /// Use the built-in pretend printer instead of a real one.
     var useSimulatedPrinter: Bool = UserDefaults.standard.bool(forKey: "useSimulatedPrinter") {
@@ -121,9 +133,13 @@ final class AppState {
     var cameraFrame: Data?
     var cameraState: MJPEGStream.State = .stopped
     var cameraStream: MJPEGStream?
-    var cameraPort: Int = UserDefaults.standard.object(forKey: "cameraPort") as? Int ?? Int(PrinterCamera.defaultPort) {
-        didSet { UserDefaults.standard.set(cameraPort, forKey: "cameraPort") }
+    /// 0 means Automatic: the usual camera ports are tried and the one that answers is used.
+    var cameraPort: Int = UserDefaults.standard.object(forKey: "cameraPortSetting") as? Int ?? 0 {
+        didSet { UserDefaults.standard.set(cameraPort, forKey: "cameraPortSetting"); foundCameraPort = nil }
     }
+    /// The port Automatic found on this printer.
+    var foundCameraPort: UInt16?
+    var isFindingCamera = false
     var cameraAtPrintStart: Bool = UserDefaults.standard.object(forKey: "cameraAtPrintStart") as? Bool ?? true {
         didSet { UserDefaults.standard.set(cameraAtPrintStart, forKey: "cameraAtPrintStart") }
     }
@@ -539,6 +555,10 @@ extension AppState {
                 }
             } else {
                 await printer.connect(host: printerIP)
+                if printer.isOnline {
+                    remembersPrinter = true
+                    if let name = printer.machine?.displayName { rememberedPrinterName = name }
+                }
             }
             if printer.isOnline { Notifier.requestPermission() }
         }
@@ -547,7 +567,8 @@ extension AppState {
     func disconnectPrinter() { printer.disconnect() }
 
     var printerAddressLabel: String {
-        useSimulatedPrinter ? "Simulated printer" : printerIP
+        if useSimulatedPrinter { return "Simulated printer" }
+        return printer.machine?.displayName ?? rememberedPrinterName ?? printerIP
     }
 
     var canPrint: Bool {

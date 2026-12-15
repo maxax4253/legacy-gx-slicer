@@ -64,6 +64,8 @@ public final class PrinterController {
     public private(set) var status: PrinterStatus?
     public private(set) var activity: Activity = .idle
     public private(set) var host: String?
+    /// The printer's type and name (M115), read once when connecting.
+    public private(set) var machine: MachineInfo?
     public private(set) var port: UInt16 = VoxelProtocol.port
     /// Shown to the user; the latest error or result.
     public var message: String?
@@ -117,6 +119,8 @@ public final class PrinterController {
             update(s)
             link = .online
             failures = 0
+            machine = try? await c.machineInfo()
+            guard client === c else { return }
             startPolling()
         } catch {
             if case .badAddress = error as? PrinterError { client = nil; link = .off } else { link = .lost(error.localizedDescription) }
@@ -131,6 +135,7 @@ public final class PrinterController {
         uploadTask = nil
         client = nil
         link = .off
+        machine = nil
         status = nil
         activity = .idle
         pending = nil

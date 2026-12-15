@@ -63,3 +63,60 @@ import Testing
     let size = try FileManager.default.attributesOfItem(atPath: video.path)[.size] as? Int ?? 0
     #expect(size > 1000)
 }
+
+@Test func machineInfoParsesTheM115Reply() {
+    let reply = "CMD M115 Received.\r\nMachine Type: Monoprice Voxel\r\nMachine Name: Garage Voxel\r\nFirmware: v2.2.1\r\nok\r\n"
+    let info = MachineInfo.parse(reply)
+    #expect(info?.type == "Monoprice Voxel")
+    #expect(info?.name == "Garage Voxel")
+    #expect(info?.firmware == "v2.2.1")
+    #expect(info?.displayName == "Garage Voxel")
+    #expect(MachineInfo.parse("CMD M115 Received.\r\nok\r\n") == nil)
+    #expect(MachineInfo.parse("HTTP/1.1 400 Bad Request\r\n") == nil)
+}
+
+@Test func identifyAsksTheSimulatedPrinterItsName() async throws {
+    let mock = MockVoxel()
+    mock.machineName = "Voxel (test)"
+    try mock.start()
+    defer { mock.stop() }
+    let port = mock.port
+    let info = await Task.detached { VoxelClient.identify(host: "127.0.0.1", port: port) }.value
+    #expect(info?.name == "Voxel (test)")
+    #expect(info?.type == "Monoprice Voxel")
+    // Read-only: only taking control, asking and letting go.
+    #expect(mock.commands == ["M601 S1", "M115", "M602"])
+    let found = await PrinterDiscovery.lookUp(host: "127.0.0.1", port: port)
+    #expect(found?.name == "Voxel (test)")
+}
+
+@Test func identifyIgnoresThingsThatArentPrinters() async {
+    // Nothing listens on port 1.
+    let info = await Task.detached { VoxelClient.identify(host: "127.0.0.1", port: 1, timeout: 0.5) }.value
+    #expect(info == nil)
+}
+
+@Test func controllerReadsThePrinterName() async throws {
+    let mock = MockVoxel()
+    mock.machineName = "Workbench Voxel"
+    try mock.start()
+    defer { mock.stop() }
+    let c = await PrinterController()
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(await c.machine?.displayName == "Workbench Voxel")
+    await c.disconnect()
+}
+
+@Test func cameraNeverUsesTheControlPort() async throws {
+    #expect(!PrinterCamera.isUsable(port: 8899))
+    #expect(PrinterCamera.isUsable(port: 8080))
+    #expect(!PrinterCamera.isUsable(port: 0))
+    let mock = MockPeripherals()
+    try mock.start()
+    defer { mock.stop() }
+    // Finds the camera's port among several, and skips 8899 even if asked.
+    let found = await PrinterCamera.find(host: "127.0.0.1", ports: [1, 8899, mock.cameraPort], timeout: 2)
+    #expect(found == mock.cameraPort)
+    let none = await PrinterCamera.find(host: "127.0.0.1", ports: [1], timeout: 1)
+    #expect(none == nil)
+}

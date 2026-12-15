@@ -3,54 +3,70 @@ import SwiftUI
 
 // MARK: - Connect panel
 
+/// Pick a printer from the ones found on the network, like other modern slicers: click it and
+/// it's connected, and it comes back by itself next time. Typing an address is a fallback.
 struct ConnectPanel: View {
     @Environment(AppState.self) private var state
     @State private var ipDraft = ""
+    @State private var showAddress = false
+    @State private var showCamera = false
     @State private var showReplies = false
 
     var body: some View {
         @Bindable var state = state
         let printer = state.printer
         VStack(alignment: .leading, spacing: 10) {
-            FoundPrintersList()
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Printer IP address").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                TextField("10.10.100.254", text: $ipDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 13).monospacedDigit())
-                    .disabled(state.useSimulatedPrinter)
-                    .onSubmit(connect)
-                Text("If it isn't found above: on the Voxel, Settings (gear) › Wi-Fi shows the address.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Toggle("Use a simulated printer", isOn: $state.useSimulatedPrinter)
-                .toggleStyle(.checkbox)
-                .help("A pretend Voxel inside Legacy GX Slicer, for trying everything without a printer. Nothing is sent anywhere.")
-
-            HStack {
-                LinkBadge(link: printer.link)
-                Spacer()
-                if printer.link == .off || isLost {
-                    Button("Connect", action: connect)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!state.useSimulatedPrinter && !VoxelClient.isIPv4(ipDraft.trimmingCharacters(in: .whitespaces)))
-                } else {
-                    Button("Disconnect") { state.disconnectPrinter() }
-                }
-            }
+            PrinterList()
 
             if let m = printer.message, printer.link != .online {
                 Text(m).font(.caption).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if !state.useSimulatedPrinter {
+                DisclosureGroup("Add by IP address", isExpanded: $showAddress) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            TextField("192.168.1.20", text: $ipDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 13).monospacedDigit())
+                                .onSubmit { state.connect(toAddress: ipDraft) }
+                            Button("Add") { state.connect(toAddress: ipDraft) }
+                                .disabled(!VoxelClient.isIPv4(ipDraft.trimmingCharacters(in: .whitespaces)))
+                        }
+                        Text("Only needed if your printer isn't listed. The Voxel shows its address under Settings (gear) › Wi-Fi.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.caption)
+            }
+
+            DisclosureGroup("Camera", isExpanded: $showCamera) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("Port").font(.caption).foregroundStyle(.secondary)
+                        TextField("Automatic", text: cameraPortText)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 90)
+                            .disabled(state.useSimulatedPrinter)
+                        if let p = state.foundCameraPort, state.cameraPort == 0 {
+                            Text("found on \(String(p))").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("Leave empty to find it automatically. Port 8899 is the printer's control port and is never used for the camera.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 4)
+            }
+            .font(.caption)
+
             if printer.isOnline, let s = printer.status {
-                Divider()
                 DisclosureGroup("Printer replies", isExpanded: $showReplies) {
                     ScrollView {
-                        Text(s.raw)
+                        Text(([printer.machine?.raw].compactMap { $0 } + [s.raw]).joined(separator: "\n\n"))
                             .font(.system(size: 10, design: .monospaced))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,17 +77,24 @@ struct ConnectPanel: View {
                 }
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
-                .help("What the printer last said to M119, M105 and M27. Useful for checking a new printer.")
+                .help("What the printer last said to M115, M119, M105 and M27. Useful for checking a new printer.")
             }
 
-            HStack(spacing: 6) {
-                Text("Camera port").font(.caption).foregroundStyle(.secondary)
-                TextField("8080", value: $state.cameraPort, format: .number.grouping(.never))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 60)
-                    .disabled(state.useSimulatedPrinter)
+            Divider()
+
+            HStack {
+                Toggle("Simulated printer", isOn: $state.useSimulatedPrinter)
+                    .toggleStyle(.checkbox)
+                    .help("A pretend Voxel inside Legacy GX Slicer, for trying everything without a printer. Nothing is sent anywhere.")
+                Spacer()
+                if printer.link != .off {
+                    Button("Disconnect") { state.disconnectPrinter() }
+                }
+                if !state.useSimulatedPrinter && state.remembersPrinter {
+                    Button("Forget") { state.forgetPrinter() }
+                        .help("Stop reconnecting to \(state.printerAddressLabel) when the app opens")
+                }
             }
-            .help("The printer's camera is usually on port 8080.")
 
             Text("Connecting only reads the printer's status. Legacy GX Slicer asks before it starts, resumes or cancels a print.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -81,25 +104,15 @@ struct ConnectPanel: View {
         .onAppear { ipDraft = state.printerIP }
     }
 
-    private var isLost: Bool { if case .lost = state.printer.link { true } else { false } }
-
-    private func connect() {
-        if !state.useSimulatedPrinter {
-            let ip = ipDraft.trimmingCharacters(in: .whitespaces)
-            guard VoxelClient.isIPv4(ip) else { return }
-            state.printerIP = ip
-        }
-        state.connectPrinter()
-    }
-}
-
-private struct LinkBadge: View {
-    let link: PrinterController.Link
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(link.color).frame(width: 8, height: 8)
-            Text(link.title).font(.system(size: 12, weight: .medium))
-        }
+    /// The camera port as text: empty means Automatic.
+    private var cameraPortText: Binding<String> {
+        Binding(
+            get: { state.cameraPort == 0 ? "" : String(state.cameraPort) },
+            set: { text in
+                let t = text.trimmingCharacters(in: .whitespaces)
+                if t.isEmpty || t.lowercased() == "automatic" { state.cameraPort = 0 }
+                else if let n = Int(t) { state.cameraPort = n }
+            })
     }
 }
 
@@ -123,14 +136,15 @@ extension PrinterController.Link {
     }
 }
 
-/// Printers found on the network, with a button to look again.
-private struct FoundPrintersList: View {
+/// The printers on the network. Click one to connect. Looks again every few seconds while open
+/// and not connected, so a printer that's just been switched on shows up by itself.
+private struct PrinterList: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Printers on your network").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Printers").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer()
                 if state.isSearchingPrinters {
                     ProgressView().controlSize(.mini)
@@ -140,37 +154,80 @@ private struct FoundPrintersList: View {
                         .help("Look for printers again")
                 }
             }
-            if state.foundPrinters.isEmpty {
-                Text(state.isSearchingPrinters ? "Looking…" : state.searchedOnce ? "None found. Is the printer on and on the same Wi-Fi?" : "")
+            ForEach(rows) { p in row(p) }
+            if rows.isEmpty {
+                Text(state.isSearchingPrinters || !state.searchedOnce
+                     ? "Looking for printers on your Wi-Fi…"
+                     : "No printers found yet. Check the printer is switched on and on the same Wi-Fi as this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
             }
-            ForEach(state.foundPrinters) { p in
-                let current = state.printer.isOnline && (state.useSimulatedPrinter || state.printer.host == p.host)
-                HStack(spacing: 6) {
-                    Image(systemName: "printer").foregroundStyle(Theme.accent)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(p.name ?? "Printer").font(.system(size: 12, weight: .medium))
-                        Text(p.host).font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if current {
-                        Label("Connected", systemImage: "checkmark").font(.caption).foregroundStyle(Theme.accent)
-                    } else {
-                        Button("Connect") { state.connect(to: p) }
-                    }
+        }
+        .task(id: state.useSimulatedPrinter) {
+            if state.useSimulatedPrinter { state.foundPrinters = [] }
+            while !Task.isCancelled {
+                if !state.printer.isOnline || !state.searchedOnce { state.searchPrinters() }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
+    /// Found printers, with the connected one first even if the search didn't list it.
+    private var rows: [FoundPrinter] {
+        var list = state.foundPrinters
+        if !state.useSimulatedPrinter, let host = state.printer.host, state.printer.link != .off,
+           !list.contains(where: { $0.host == host }) {
+            list.insert(FoundPrinter(host: host, name: state.printer.machine?.displayName ?? state.rememberedPrinterName,
+                                     type: state.printer.machine?.type, port: state.printer.port), at: 0)
+        }
+        return list
+    }
+
+    private func isCurrent(_ p: FoundPrinter) -> Bool {
+        state.printer.link != .off && (state.useSimulatedPrinter || state.printer.host == p.host)
+    }
+
+    @ViewBuilder private func row(_ p: FoundPrinter) -> some View {
+        let current = isCurrent(p)
+        let link = current ? state.printer.link : .off
+        Button {
+            if !current || !state.printer.isOnline { state.connect(to: p) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "printer.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(current ? Theme.accent : .secondary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(p.name ?? "Printer").font(.system(size: 12, weight: .semibold))
+                    Text(subtitle(p, current: current))
+                        .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                .padding(6)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+                Spacer(minLength: 4)
+                switch link {
+                case .online: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                case .connecting: ProgressView().controlSize(.mini)
+                case .lost: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                case .off: Text("Connect").font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                }
             }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .background(current ? AnyShapeStyle(Theme.accent.opacity(0.12)) : AnyShapeStyle(.quaternary.opacity(0.4)),
+                        in: RoundedRectangle(cornerRadius: 8))
         }
-        .onAppear {
-            if !state.searchedOnce && !state.printer.isOnline { state.searchPrinters() }
-        }
-        .onChange(of: state.useSimulatedPrinter) { _, _ in
-            state.foundPrinters = []
-            state.searchPrinters()
-        }
+        .buttonStyle(.plain)
+        .help(current ? state.printer.link.title : "Connect to \(p.name ?? p.host)")
+    }
+
+    private func subtitle(_ p: FoundPrinter, current: Bool) -> String {
+        var parts = [state.useSimulatedPrinter ? "on this Mac" : p.host]
+        if current, let s = state.printer.status, state.printer.isOnline { parts.append(s.state.title) }
+        else if current, case .lost = state.printer.link { parts.append("can't reach it") }
+        else if let t = p.type, t != p.name { parts.append(t) }
+        return parts.joined(separator: " · ")
     }
 }
 

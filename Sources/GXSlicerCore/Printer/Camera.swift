@@ -8,6 +8,29 @@ import ImageIO
 /// (The port is on the real-printer checklist; it can be changed in the app.)
 public enum PrinterCamera {
     public static let defaultPort: UInt16 = 8080
+    /// Ports tried, in order, when the camera port is left on Automatic.
+    public static let usualPorts: [UInt16] = [8080, 80, 8081, 8000]
+
+    /// The printer's control port must never be used for the camera: it takes one connection at a
+    /// time, so a web request there blocks the app's status checks and looks like a disconnect.
+    public static func isUsable(port: Int) -> Bool {
+        port > 0 && port <= 65535 && port != Int(VoxelProtocol.port)
+    }
+
+    /// Tries each port for a camera picture (all at once, a few seconds each) and returns the first
+    /// that answers with a JPEG, in the order of `ports`. Only reads.
+    public static func find(host: String, ports: [UInt16] = usualPorts, timeout: Double = 3) async -> UInt16? {
+        let candidates = ports.filter { isUsable(port: Int($0)) }
+        let working = await withTaskGroup(of: UInt16?.self) { group in
+            for p in candidates {
+                group.addTask { (try? await snapshot(host: host, port: p, timeout: timeout)) != nil ? p : nil }
+            }
+            var ok = Set<UInt16>()
+            for await p in group { if let p { ok.insert(p) } }
+            return ok
+        }
+        return candidates.first { working.contains($0) }
+    }
 
     public static func streamURL(host: String, port: UInt16) -> URL? {
         URL(string: "http://\(host):\(port)/?action=stream")

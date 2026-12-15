@@ -155,6 +155,21 @@ public final class VoxelClient: Sendable {
         return PrinterStatus.parse(m119: replies[0], m105: replies[1], m27: replies[2])
     }
 
+    /// The printer's type and name (M115). Doesn't change anything on the printer.
+    public func machineInfo() async throws -> MachineInfo? {
+        let reply = try await session { c in try c.command("M115") }
+        return MachineInfo.parse(reply)
+    }
+
+    /// Asks whatever answers on `host:port` what it is, with short timeouts, for discovery.
+    /// Read-only (M601 S1, M115, M602). nil if it isn't a printer.
+    public static func identify(host: String, port: UInt16 = VoxelProtocol.port, timeout: TimeInterval = 2) -> MachineInfo? {
+        guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: timeout),
+              let hello = try? c.command("M601 S1"), hello.contains("ok") || hello.contains("Control") else { return nil }
+        defer { _ = try? c.command("M602") }
+        return (try? c.command("M115")).flatMap(MachineInfo.parse)
+    }
+
     /// Pause stops the print where it is, so it doesn't need a confirmation.
     public func pause() async throws { try await session { c in _ = try c.command("M25") } }
 

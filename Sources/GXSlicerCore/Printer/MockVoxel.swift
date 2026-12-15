@@ -20,6 +20,8 @@ public final class MockVoxel: @unchecked Sendable {
     }
 
     public private(set) var port: UInt16 = 0
+    /// The name it gives in reply to M115. Set before `start()`.
+    public var machineName = "Voxel (simulated)"
     public var timing: Timing {
         get { lock.withLock { _timing } }
         set { lock.withLock { _timing = newValue } }
@@ -173,6 +175,7 @@ public final class MockVoxel: @unchecked Sendable {
                 inSession = false
                 reply("CMD M602 Received.\nControl Release.\nok\n")
                 return
+            case "M115": reply("CMD M115 Received.\nMachine Type: Monoprice Voxel\nMachine Name: \(machineName)\nFirmware: v2.2.1\nX: 150 Y: 150 Z: 150\nTool Count: 1\nok\n")
             case "M119": reply(statusReply())
             case "M105": reply(tempReply())
             case "M27": reply(progressReply())

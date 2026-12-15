@@ -43,12 +43,12 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
 
 ## E. Finding the printer and the camera (reads only, nothing moves)
 
-12. Untick "Use a simulated printer", close and reopen the Connect panel. Does the Voxel appear
-    under **Printers on your network**, and with what name? (If it shows only an address and no
-    name, the discovery message didn't get an answer and the backup subnet check found it.)
-13. Click the video button in the status bar. Does the camera show a picture? If not, try camera
-    port 80 in the Connect panel, and tell me what you see at `http://<printer IP>:8080/?action=stream`
-    in Safari.
+12. Open the printer panel (printer button, bottom left). Does the Voxel appear under **Printers**
+    by itself, and with what name? Click its row to connect. Next time the app opens it should
+    reconnect without asking.
+13. Click the video button in the status bar. With the camera port on Automatic the app tries
+    ports 8080, 80, 8081 and 8000 (never 8899, the control port). If it says no camera answered,
+    check whether FlashPrint shows a camera picture for this printer at all.
 14. During a print with Timelapse ticked: after it ends, is there a video in Movies › Legacy GX Slicer?
 15. Close the Legacy GX Slicer window during a print: the printer icon with the percentage should stay
     in the menu bar, and a notification should appear when the print finishes.

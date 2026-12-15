@@ -53,6 +53,37 @@ public enum VoxelProtocol {
     }
 }
 
+// MARK: - Machine info
+
+/// What the printer says about itself in reply to M115 (read-only): its type and the name set
+/// on the printer, e.g. "Machine Type: …" / "Machine Name: …".
+public struct MachineInfo: Equatable, Sendable {
+    public var type: String?
+    public var name: String?
+    public var firmware: String?
+    public var raw: String
+
+    /// nil if the reply doesn't look like a printer's.
+    public static func parse(_ reply: String) -> MachineInfo? {
+        func field(_ key: String) -> String? {
+            for line in reply.split(whereSeparator: \.isNewline) {
+                let l = line.trimmingCharacters(in: .whitespaces)
+                if l.lowercased().hasPrefix(key.lowercased() + ":") {
+                    let v = l.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces)
+                    return v.isEmpty ? nil : v
+                }
+            }
+            return nil
+        }
+        let info = MachineInfo(type: field("Machine Type"), name: field("Machine Name"),
+                               firmware: field("Firmware"), raw: reply)
+        return info.type == nil && info.name == nil ? nil : info
+    }
+
+    /// The printer's own name if it has one, else its type.
+    public var displayName: String { name ?? type ?? "Printer" }
+}
+
 // MARK: - Status
 
 public struct PrinterStatus: Equatable, Sendable {

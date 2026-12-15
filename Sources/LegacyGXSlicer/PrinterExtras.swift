@@ -20,9 +20,42 @@ extension AppState {
         return m
     }
 
-    /// Sets up what happens on printer events. Called once at launch.
+    /// Sets up what happens on printer events, and reconnects to the remembered printer.
+    /// Called once at launch.
     func watchPrinter() {
         printer.onEvent = { [weak self] e in self?.handle(e) }
+        reconnectAtLaunch()
+    }
+
+    /// Like other slicers: the last printer comes back by itself. Connecting only reads its status.
+    /// If it isn't at its old address (a router can hand out a new one), look for it by name.
+    func reconnectAtLaunch() {
+        guard !useSimulatedPrinter, remembersPrinter, VoxelClient.isIPv4(printerIP) else { return }
+        Task {
+            await printer.connect(host: printerIP)
+            if printer.isOnline {
+                if let name = printer.machine?.displayName { rememberedPrinterName = name }
+                return
+            }
+            isSearchingPrinters = true
+            let found = await PrinterDiscovery.search()
+            foundPrinters = found
+            isSearchingPrinters = false
+            searchedOnce = true
+            let match = found.first { $0.name != nil && $0.name == rememberedPrinterName }
+                ?? (found.count == 1 ? found.first : nil)
+            if let match, match.host != printerIP {
+                connect(to: match)
+            }
+        }
+    }
+
+    /// Stop reconnecting at launch and drop the saved printer.
+    func forgetPrinter() {
+        printer.disconnect()
+        remembersPrinter = false
+        rememberedPrinterName = nil
+        foundCameraPort = nil
     }
 }
 
@@ -44,14 +77,39 @@ extension AppState {
                     printer.message = "The simulated printer couldn't start. \(error.localizedDescription)"
                 }
             } else {
-                foundPrinters = await PrinterDiscovery.search()
+                // Don't send questions to the printer already connected; it's listed anyway.
+                let connected: Set<String> = printer.isOnline ? Set([printer.host].compactMap { $0 }) : []
+                var found = await PrinterDiscovery.search(skipAsking: connected)
+                if let host = printer.host, printer.isOnline, let i = found.firstIndex(where: { $0.host == host }),
+                   found[i].name == nil {
+                    found[i].name = printer.machine?.displayName
+                    found[i].type = printer.machine?.type
+                }
+                foundPrinters = found
             }
         }
     }
 
     func connect(to found: FoundPrinter) {
-        if !useSimulatedPrinter { printerIP = found.host }
+        if !useSimulatedPrinter {
+            printerIP = found.host
+            if let name = found.name { rememberedPrinterName = name }
+        }
         connectPrinter()
+    }
+
+    /// "Add by IP address": checks a printer answers there, then connects.
+    func connect(toAddress ip: String) {
+        let ip = ip.trimmingCharacters(in: .whitespaces)
+        guard VoxelClient.isIPv4(ip) else { return }
+        Task {
+            if let p = await PrinterDiscovery.lookUp(host: ip) {
+                if !foundPrinters.contains(where: { $0.host == p.host }) { foundPrinters.insert(p, at: 0) }
+                connect(to: p)
+            } else {
+                printer.message = "No printer answered at \(ip). Check the address on the printer's screen (Settings › Wi-Fi) and that this Mac is on the same Wi-Fi."
+            }
+        }
     }
 }
 
@@ -64,9 +122,18 @@ extension AppState {
             guard let p = mockPeripherals?.cameraPort, p != 0 else { return nil }
             return ("127.0.0.1", p)
         }
-        guard let host = printer.host ?? (VoxelClient.isIPv4(printerIP) ? printerIP : nil),
-              let port = UInt16(exactly: cameraPort) else { return nil }
-        return (host, port)
+        guard let host = printer.host ?? (VoxelClient.isIPv4(printerIP) ? printerIP : nil) else { return nil }
+        if cameraPort != 0 {
+            guard PrinterCamera.isUsable(port: cameraPort), let p = UInt16(exactly: cameraPort) else { return nil }
+            return (host, p)
+        }
+        guard let p = foundCameraPort else { return nil }
+        return (host, p)
+    }
+
+    /// The printer's address, for looking for its camera.
+    private var cameraHost: String? {
+        useSimulatedPrinter ? nil : printer.host ?? (VoxelClient.isIPv4(printerIP) ? printerIP : nil)
     }
 
     func toggleCamera() {
@@ -87,6 +154,30 @@ extension AppState {
     }
 
     func startCamera() {
+        if cameraPort != 0 && !PrinterCamera.isUsable(port: cameraPort) {
+            cameraState = .failed("Port \(cameraPort) is the printer's control port, not its camera. Set the camera port to Automatic.")
+            return
+        }
+        // Automatic: find which port the camera answers on, the first time.
+        if !useSimulatedPrinter, cameraPort == 0, foundCameraPort == nil {
+            guard let host = cameraHost else { cameraState = .failed("Connect to the printer first."); return }
+            guard !isFindingCamera else { return }
+            isFindingCamera = true
+            cameraState = .connecting
+            Task {
+                let port = await PrinterCamera.find(host: host)
+                isFindingCamera = false
+                guard showCamera else { return }
+                if let port {
+                    foundCameraPort = port
+                    startCamera()
+                } else {
+                    let tried = PrinterCamera.usualPorts.map(String.init).joined(separator: ", ")
+                    cameraState = .failed("No camera answered at \(host) (tried ports \(tried)). This printer may not have a network camera.")
+                }
+            }
+            return
+        }
         guard let a = cameraAddress, let url = PrinterCamera.streamURL(host: a.host, port: a.port) else {
             cameraState = .failed("Connect to the printer first.")
             return
