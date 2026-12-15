@@ -24,6 +24,17 @@ extension AppState {
     /// Called once at launch.
     func watchPrinter() {
         printer.onEvent = { [weak self] e in self?.handle(e) }
+        // The print this app started, so reopening mid-print shows its name, time and finish estimate.
+        if let data = UserDefaults.standard.data(forKey: "runningPrint") {
+            printer.savedJob = try? JSONDecoder().decode(SavedJob.self, from: data)
+        }
+        printer.onSavedJobChange = { job in
+            if let job, let data = try? JSONEncoder().encode(job) {
+                UserDefaults.standard.set(data, forKey: "runningPrint")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "runningPrint")
+            }
+        }
         reconnectAtLaunch()
     }
 
@@ -39,12 +50,16 @@ extension AppState {
                 return
             }
             isSearchingPrinters = true
-            let found = await PrinterDiscovery.search()
-            foundPrinters = found
+            let found = await PrinterDiscovery.search(skipAsking: [printerIP])
             isSearchingPrinters = false
             searchedOnce = true
-            let match = found.first { $0.name != nil && $0.name == rememberedPrinterName }
-                ?? (found.count == 1 ? found.first : nil)
+            var named = found
+            for i in named.indices where named[i].host == printerIP && named[i].name == nil {
+                named[i].name = rememberedPrinterName
+            }
+            foundPrinters = named
+            let match = named.first { $0.name != nil && $0.name == rememberedPrinterName }
+                ?? (named.count == 1 ? named.first : nil)
             if let match, match.host != printerIP {
                 connect(to: match)
             }
@@ -79,7 +94,7 @@ extension AppState {
                 }
             } else {
                 // Don't send questions to the printer already connected; it's listed anyway.
-                let connected: Set<String> = printer.isOnline ? Set([printer.host].compactMap { $0 }) : []
+                let connected: Set<String> = printer.link != .off ? Set([printer.host].compactMap { $0 }) : []
                 var found = await PrinterDiscovery.search(skipAsking: connected)
                 if let host = printer.host, printer.isOnline, let i = found.firstIndex(where: { $0.host == host }),
                    found[i].name == nil {

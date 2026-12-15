@@ -35,11 +35,23 @@ public enum ModelFiles {
     public static func read(url: URL) throws -> [ModelPart] {
         let ext = url.pathExtension.lowercased()
         let name = url.deletingPathExtension().lastPathComponent
+        let parts: [ModelPart]
         switch ext {
-        case "stl": return [ModelPart(name: name, mesh: try STL.read(url: url))]
-        case "obj": return [ModelPart(name: name, mesh: try OBJ.read(Data(contentsOf: url)))]
-        case "3mf": return try ThreeMF.read(Data(contentsOf: url), fallbackName: name)
+        case "stl": parts = [ModelPart(name: name, mesh: try STL.read(url: url))]
+        case "obj": parts = [ModelPart(name: name, mesh: try OBJ.read(Data(contentsOf: url)))]
+        case "3mf": parts = try ThreeMF.read(Data(contentsOf: url), fallbackName: name)
         default: throw ModelFileError.unsupported(ext)
+        }
+        try checkFinite(parts)
+        return parts
+    }
+
+    /// Coordinates like NaN or infinity (from a broken exporter) would wreck placement and slicing.
+    static func checkFinite(_ parts: [ModelPart]) throws {
+        for p in parts {
+            for v in p.mesh.vertices where !(v.x.isFinite && v.y.isFinite && v.z.isFinite) {
+                throw ModelFileError.badModel("“\(p.name)” has a corner at an impossible position")
+            }
         }
     }
 }

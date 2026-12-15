@@ -347,7 +347,7 @@ struct StatusBar: View {
         }
         switch s.state {
         case .printing, .heating, .paused:
-            if let f = s.currentFile { return "\(s.state.title) · \(f)" }
+            if let f = p.jobName { return "\(s.state.title) · \(f)" }
             return s.state.title
         default:
             return "\(s.state.title) · \(state.printerAddressLabel)"
@@ -368,6 +368,7 @@ struct StatusBar: View {
         var parts: [String] = []
         if let v = s.progress { parts.append("\(Int(v * 100)) %") }
         if let l = s.layer, let t = s.layerTotal, t > 0 { parts.append("layer \(l) of \(t)") }
+        if let e = p.elapsedSeconds, e >= 60 { parts.append("\(duration(Int(e))) in") }
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 

@@ -323,3 +323,77 @@ private final class ProgressLog: @unchecked Sendable {
     pc.disconnect()
     #expect(events.contains(.finished(name: "cube.gx")))
 }
+
+@MainActor @Test func reopeningDuringAPrintPicksUpWhereItLeftOff() async throws {
+    let mock = MockVoxel()
+    mock.timing = .init(heatSeconds: 0.2, printSeconds: 600)
+    try mock.start()
+    defer { mock.stop() }
+    let gx = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("samples/cube_20mm.gx"))
+
+    // First run: start a print and remember it.
+    var stored: SavedJob?
+    let first = PrinterController()
+    do { first.onSavedJobChange = { stored = $0 } }
+    await first.connect(host: "127.0.0.1", port: mock.port)
+    first.requestPrint(name: "cube", gx: gx)
+    guard case .print(let request)? = first.pending else { Issue.record("no request"); return }
+    first.confirmPrint(request, start: true)
+    for _ in 0..<100 where first.status?.state.isActive != true { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(stored?.name == "cube.gx" || stored?.name == "cube")
+    #expect(stored?.estimate != nil)
+    // Quit.
+    first.shutDown()
+    #expect(stored != nil)
+    let started = try #require(stored).started
+
+    // Reopen: the same name, start time and estimate come back.
+    let second = PrinterController()
+    do { second.savedJob = stored; second.onSavedJobChange = { stored = $0 } }
+    await second.connect(host: "127.0.0.1", port: mock.port)
+    #expect(second.jobName != nil)
+    #expect(second.elapsedSeconds != nil)
+    #expect(second.remainingSeconds != nil)
+    #expect(stored?.started == started)
+    second.disconnect()
+
+    // Reopen after it ended (here: a printer that's idle again): the record is cleared.
+    let idle = MockVoxel()
+    try idle.start(port: 0)
+    defer { idle.stop() }
+    stored?.host = "127.0.0.1"
+    let third = PrinterController()
+    do { third.savedJob = stored; third.onSavedJobChange = { stored = $0 } }
+    await third.connect(host: "127.0.0.1", port: idle.port)
+    #expect(third.status?.state == .ready)
+    #expect(stored == nil)
+    // Nothing was started again by reconnecting.
+    #expect(mock.commands.filter { $0.hasPrefix("M23") }.count == 1)
+
+    third.disconnect()
+}
+
+@Test func conversationsWithOnePrinterNeverOverlap() async throws {
+    let mock = MockVoxel()
+    try mock.start()
+    defer { mock.stop() }
+    let a = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    let b = try VoxelClient(host: "127.0.0.1", port: mock.port)   // as after a reconnect
+    let port = mock.port
+    try await withThrowingTaskGroup(of: Void.self) { g in
+        for i in 0..<6 {
+            g.addTask { _ = try await (i % 2 == 0 ? a : b).status() }
+            g.addTask { _ = VoxelClient.identify(host: "127.0.0.1", port: port) }
+        }
+        try await g.waitForAll()
+    }
+    // Every M601 S1 is closed by M602 before the next one starts.
+    var open = false
+    for c in mock.commands {
+        if c == "M601 S1" { #expect(!open); open = true }
+        if c == "M602" { #expect(open); open = false }
+    }
+    #expect(!open)
+    #expect(!mock.controlHeldElsewhere)
+}

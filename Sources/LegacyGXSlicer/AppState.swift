@@ -253,13 +253,10 @@ final class AppState {
                 taken.append(new[i].placed.bounds)
             }
         }
+        recordModels()
         models += new
         selectedID = new.last?.id
         for m in new { checkMesh(m) }
-        if models.count == new.count {
-            undoStack = []
-            redoStack = []
-        }
         camera.frame(height: models.map(\.placed.size.z).max() ?? 20)
         if noRoom {
             errorMessage = "There wasn't room for everything on the bed. Try Model › Arrange All, or scale models down."

@@ -143,7 +143,22 @@ public final class VoxelClient: Sendable {
         guard VoxelClient.isIPv4(host) else { throw PrinterError.badAddress(host) }
         self.host = host
         self.port = port
-        queue = DispatchQueue(label: "legacygxslicer.printer.\(host)")
+        queue = VoxelClient.queue(host: host, port: port)
+    }
+
+    /// One queue per printer, shared by every client and by discovery, so this app never has two
+    /// conversations with the same printer at once (it has one control slot; a second
+    /// conversation gets "Control failed" or, cut off, can leave the printer stuck).
+    private static let queues = NSLock()
+    nonisolated(unsafe) private static var byAddress: [String: DispatchQueue] = [:]
+    static func queue(host: String, port: UInt16) -> DispatchQueue {
+        queues.withLock {
+            let key = "\(host):\(port)"
+            if let q = byAddress[key] { return q }
+            let q = DispatchQueue(label: "legacygxslicer.printer.\(key)")
+            byAddress[key] = q
+            return q
+        }
     }
 
     public static func isIPv4(_ s: String) -> Bool {
@@ -171,6 +186,10 @@ public final class VoxelClient: Sendable {
     /// Read-only (M601 S1, M115, M602). nil if it isn't a printer.
     /// A printer that another program has control of still counts (with no name).
     public static func identify(host: String, port: UInt16 = VoxelProtocol.port, timeout: TimeInterval = 2) -> MachineInfo? {
+        queue(host: host, port: port).sync { identifyNow(host: host, port: port, timeout: timeout) }
+    }
+
+    private static func identifyNow(host: String, port: UInt16, timeout: TimeInterval) -> MachineInfo? {
         guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: timeout) else { return nil }
         do {
             try c.command("M601 S1")

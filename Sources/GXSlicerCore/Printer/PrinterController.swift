@@ -81,6 +81,7 @@ public final class PrinterController {
 
     /// The running print's clock, for the finish-time estimate.
     private struct JobClock {
+        var name: String?
         var start: Date
         var startProgress: Double
         var fromStart: Bool
@@ -88,7 +89,30 @@ public final class PrinterController {
         var pausedTotal: TimeInterval = 0
         var pausedAt: Date?
     }
-    private var clock: JobClock?
+    private var clock: JobClock? {
+        didSet { if oldValue != nil || clock != nil { saveJob() } }
+    }
+
+    /// The print Legacy GX Slicer last watched start, kept by the app between launches so that
+    /// reopening it during a print shows the same name, start time and finish estimate.
+    /// Set it before connecting; `onSavedJobChange` reports every change to store.
+    public var savedJob: SavedJob?
+    public var onSavedJobChange: ((SavedJob?) -> Void)?
+
+    private func saveJob() {
+        let new: SavedJob?
+        if let c = clock, c.fromStart, let host {
+            new = SavedJob(host: host, name: c.name, started: c.start, estimate: c.estimate,
+                           pausedTotal: c.pausedTotal, pausedAt: c.pausedAt)
+        } else if clock == nil, status?.state.isActive == true {
+            return   // disconnecting mid-print: keep the record for next time
+        } else {
+            new = nil
+        }
+        guard new != savedJob else { return }
+        savedJob = new
+        onSavedJobChange?(new)
+    }
     /// Print time from the .gx header of the file Legacy GX Slicer just started.
     private var startedEstimate: (name: String, seconds: Int)?
     private var cancelRequested = false
@@ -151,10 +175,10 @@ public final class PrinterController {
         link = .off
         isBusy = false
         machine = nil
-        status = nil
         activity = .idle
         pending = nil
-        clock = nil
+        clock = nil      // keeps savedJob: the status still says a print was running
+        status = nil
     }
 
     private func startPolling() {
@@ -209,15 +233,31 @@ public final class PrinterController {
         let was = old?.state, now = new.state
         let file = new.currentFile.flatMap { $0.isEmpty ? nil : $0 } ?? old?.currentFile ?? lastFileName
         let wasActive = was?.isActive ?? false
+        if old == nil, let saved = savedJob, !now.isActive || !saved.matches(host: host, file: file) {
+            // Connected after a print we were watching ended (or to a different one).
+            if now == .completed, saved.matches(host: host, file: file) { onEvent?(.finished(name: saved.name)) }
+            savedJob = nil
+            onSavedJobChange?(nil)
+        }
         if now.isActive && !wasActive {
-            // A print began (or Legacy GX Slicer connected to one already running).
-            let fromStart = old != nil || (new.progress ?? 0) < 0.01
-            var est: Int?
-            if let e = startedEstimate, file == nil || e.name == file || e.name.hasPrefix(file ?? "") { est = e.seconds }
-            clock = JobClock(start: Date(), startProgress: new.progress ?? 0, fromStart: fromStart, estimate: est)
+            if old == nil, let saved = savedJob {
+                // Reopened during a print this app watched start: carry on where it left off.
+                clock = JobClock(name: saved.name, start: saved.started, startProgress: 0, fromStart: true,
+                                 estimate: saved.estimate, pausedTotal: saved.pausedTotal,
+                                 pausedAt: now == .paused ? (saved.pausedAt ?? Date()) : nil)
+                if now != .paused, let at = saved.pausedAt { clock?.pausedTotal += Date().timeIntervalSince(at) }
+                lastFileName = lastFileName ?? saved.name
+            } else {
+                // A print began (or Legacy GX Slicer connected to one already running).
+                let fromStart = old != nil || (new.progress ?? 0) < 0.01
+                var est: Int?
+                if let e = startedEstimate, file == nil || e.name == file || e.name.hasPrefix(file ?? "") { est = e.seconds }
+                clock = JobClock(name: file ?? startedEstimate?.name, start: Date(), startProgress: new.progress ?? 0,
+                                 fromStart: fromStart, estimate: est)
+                if old != nil { onEvent?(.started(name: file)) }
+            }
             startedEstimate = nil
             cancelRequested = false
-            if old != nil { onEvent?(.started(name: file)) }
         } else if wasActive && !now.isActive {
             if cancelRequested { onEvent?(.cancelled(name: file)) } else { onEvent?(.finished(name: file)) }
             cancelRequested = false
@@ -235,6 +275,18 @@ public final class PrinterController {
         if now.isActive, let l = new.layer, let t = new.layerTotal, t > 0, l != old?.layer {
             onEvent?(.layer(l, of: t))
         }
+    }
+
+    /// The running print's file name, from the printer or from when it was started.
+    public var jobName: String? {
+        guard status?.state.isActive == true else { return nil }
+        return status?.currentFile ?? clock?.name
+    }
+
+    /// How long the running print has been going, pauses included, when known from its start.
+    public var elapsedSeconds: Double? {
+        guard status?.state.isActive == true, let c = clock, c.fromStart else { return nil }
+        return Date().timeIntervalSince(c.start)
     }
 
     /// Seconds left in the running print, or nil if there's nothing to go on yet.
@@ -393,5 +445,27 @@ public enum FinishEstimate {
         default:
             return nil
         }
+    }
+}
+
+/// A print Legacy GX Slicer watched from its start, remembered between launches.
+public struct SavedJob: Codable, Equatable, Sendable {
+    public var host: String
+    public var name: String?
+    public var started: Date
+    public var estimate: Int?
+    public var pausedTotal: TimeInterval
+    public var pausedAt: Date?
+
+    public init(host: String, name: String?, started: Date, estimate: Int?, pausedTotal: TimeInterval, pausedAt: Date?) {
+        self.host = host; self.name = name; self.started = started; self.estimate = estimate
+        self.pausedTotal = pausedTotal; self.pausedAt = pausedAt
+    }
+
+    /// The same printer, the same file (when the printer says which), and not impossibly old.
+    public func matches(host: String?, file: String?) -> Bool {
+        guard host == self.host, Date().timeIntervalSince(started) < 4 * 24 * 3600 else { return false }
+        guard let file, let name else { return true }
+        return file == name || name.hasPrefix(file) || file.hasPrefix(name)
     }
 }
