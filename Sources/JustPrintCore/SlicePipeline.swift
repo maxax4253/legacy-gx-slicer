@@ -1,0 +1,254 @@
+import Foundation
+import simd
+
+/// Turns CuraEngine's Marlin-style output into a Voxel program laid out like FlashPrint's.
+public enum FlashPrintStyle {
+    public static let eResetAt: Double = 1000
+
+    public struct Info: Sendable {
+        public var printSeconds = 0
+        public var filamentMM = 0.0
+        public var layerCount = 0
+    }
+
+    /// Reads the estimates CuraEngine writes at the top of its output.
+    public static func info(fromEngine g: String) -> Info {
+        var i = Info()
+        for line in g.split(separator: "\n").prefix(40) {
+            if line.hasPrefix(";TIME:") { i.printSeconds = Int(Double(line.dropFirst(6)) ?? 0) }
+            if line.hasPrefix(";Filament used:") {
+                let s = line.dropFirst(15).trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "m", with: "")
+                i.filamentMM = (Double(s) ?? 0) * 1000
+            }
+        }
+        if let m = g.firstMatch(of: /;LAYER_COUNT:(\d+)/) { i.layerCount = Int(m.1) ?? 0 }
+        return i
+    }
+
+    /// Rewrites the engine's moves: G0 becomes G1, numbers get FlashPrint's fixed format
+    /// (no “-.3”), M82 is dropped, and the extruder position is reset every 1000 mm
+    /// as FlashPrint does.
+    public static func body(fromEngine g: String) -> (lines: [String], max: SIMD3<Double>) {
+        var out = [String]()
+        out.reserveCapacity(g.utf8.count / 20)
+        var started = false
+        var offset = 0.0          // engine E minus our E
+        var lastE = 0.0           // our E
+        var maxP = SIMD3<Double>(repeating: -.infinity)
+
+        for raw in g.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if !started {
+                // Skip the engine's header comments up to and including its "Generated with" line.
+                if line.hasPrefix(";Generated with") { started = true }
+                continue
+            }
+            if line.isEmpty || line.hasPrefix("M82") || line == ";End of Gcode" { continue }
+            if line.hasPrefix(";") { out.append(line); continue }
+
+            let parts = line.split(separator: ";", maxSplits: 1)
+            var words = parts[0].split(separator: " ").map(String.init)
+            guard var cmd = words.first?.uppercased() else { continue }
+            if cmd == "G0" { cmd = "G1" }
+
+            if cmd == "G92" {
+                // Engine reset: from here on both counters agree again.
+                if let e = words.first(where: { $0.hasPrefix("E") }), let v = Double(e.dropFirst()) {
+                    offset = 0
+                    lastE = v
+                }
+                out.append("G92 " + words.dropFirst().joined(separator: " "))
+                continue
+            }
+
+            var newWords = [cmd]
+            var eOut: Double?
+            if cmd == "G1" {
+                for w in words.dropFirst() {
+                    guard let letter = w.first, let v = Double(w.dropFirst()) else { newWords.append(w); continue }
+                    switch letter {
+                    case "X": newWords.append("X" + fmt(v, 3)); maxP.x = max(maxP.x, v)
+                    case "Y": newWords.append("Y" + fmt(v, 3)); maxP.y = max(maxP.y, v)
+                    case "Z": newWords.append("Z" + fmt(v, 3)); maxP.z = max(maxP.z, v)
+                    case "E":
+                        let e = v - offset
+                        eOut = e
+                        newWords.append("E" + fmt(e, 5))
+                    case "F": newWords.append("F" + fmt(v.rounded(), 0))
+                    default: newWords.append(w)
+                    }
+                }
+            } else {
+                words[0] = cmd
+                newWords = words
+            }
+            out.append(newWords.joined(separator: " "))
+
+            if let e = eOut {
+                let extruding = e > lastE
+                lastE = e
+                if extruding, e >= eResetAt {
+                    out.append("G92 E0")
+                    offset += e
+                    lastE = 0
+                }
+            }
+        }
+        return (out, maxP)
+    }
+
+    static func fmt(_ v: Double, _ digits: Int) -> String {
+        let s = String(format: "%.\(digits)f", v)
+        return s.hasPrefix("-") && Double(s) == 0 ? String(s.dropFirst()) : s   // no "-0.000"
+    }
+
+    /// The finished G-code text: FlashPrint-style comments and start, the engine's moves, and the end.
+    public static func program(engineGCode g: String, settings s: PrintSettings, info: Info,
+                               engineVersion: String, appVersion: String) -> String {
+        let (lines, maxP) = body(fromEngine: g)
+        let mx = maxP.x.isFinite ? maxP.x : 0, my = maxP.y.isFinite ? maxP.y : 0, mz = maxP.z.isFinite ? maxP.z : 0
+        let date = ISO8601DateFormatter().string(from: Date())
+        var p = [String]()
+        p += [
+            ";generated by JustPrint \(appVersion) with CuraEngine \(engineVersion) \(date)",
+            ";gcode_flavor: flashforge",
+            // The Voxel runs Flashforge Adventurer 3 firmware; FlashPrint labels its files this way.
+            ";machine_type: Adventurer 3 Series",
+            ";right_extruder_material: \(s.material.title)",
+            ";right_extruder_material_density: \(s.material.density)",
+            ";filament_diameter0: 1.75",
+            ";right_extruder_temperature: \(s.effectiveNozzleTemp)",
+            ";layer_height: \(s.quality.layerHeight)",
+            ";perimeter_shells: \(s.walls)",
+            ";top_solid_layers: 4",
+            ";bottom_solid_layers: 3",
+            ";fill_density: \(s.infillPercent)%",
+            ";fill_pattern: \(s.infillPattern.rawValue)",
+            ";base_print_speed: \(s.material.printSpeed)",
+            ";travel_speed: 80",
+            ";platform_temperature: \(s.effectiveBedTemp)",
+            ";layer_total_count: \(info.layerCount)",
+            ";start gcode",
+            // Same order as FlashPrint's start: report extents, start heating, home, wait for heat.
+            String(format: "M118 X%.2f Y%.2f Z%.2f T0", mx, my, mz),
+            "M140 S\(s.effectiveBedTemp) T0",
+            "M104 S\(s.firstLayerNozzleTemp) T0",
+            "M104 S0 T1",
+            "M107",
+            "M900 K0.000 T0",
+            "G90",
+            "G28",
+            "M132 X Y Z A B",
+            "G1 Z50.000 F420",
+            "G161 X Y F3300",
+            "M7 T0",
+            "M6 T0",
+            "M651 S255",
+            ";layer_count: \(info.layerCount)",
+            "M108 T0",
+        ]
+        p += lines
+        p += [
+            "M107",
+            String(format: "G1 Z%.3f F420", min(mz + 5, Double(Voxel.maxHeight))),
+            ";end gcode",
+            "M104 S0 T0",
+            "M140 S0 T0",
+            "G162 Z F1800",
+            "G28 X Y",
+            "M132 X Y A B",
+            "M652",
+            "G91",
+            "M18",
+            "",
+        ]
+        return p.joined(separator: "\n")
+    }
+}
+
+/// Everything needed to go from a placed model to a checked .gx file.
+public struct SlicePipeline: Sendable {
+    public let engine: CuraEngineRunner
+    public let definitions: CuraDefinitions
+    public var appVersion = "0.1.0"
+    public var engineVersion = "5.14.1"
+
+    public init(engineFolder: URL) throws {
+        try self.init(engine: CuraEngineRunner(folder: engineFolder))
+    }
+
+    public init(engine: CuraEngineRunner) throws {
+        self.engine = engine
+        definitions = try CuraDefinitions(folder: engine.definitionsFolder)
+    }
+
+    public struct Output: Sendable {
+        public var gx: Data
+        public var gcode: String
+        public var header: GXHeader
+        public var layerCount: Int
+        public var check: GCodeCheck.Report
+        public var printSeconds: Int { Int(header.printSeconds) }
+        public var filamentMM: Int { Int(header.filamentMM) }
+        public var grams: Double
+    }
+
+    public enum Failure: Error, LocalizedError {
+        case settings([String]), placement([PlacementProblem]), unsafe([GCodeCheck.Issue]), empty
+        public var errorDescription: String? {
+            switch self {
+            case .settings(let p): p.joined(separator: " ")
+            case .placement(let p): "The model can't be printed where it is: " + p.map(\.message).joined(separator: "; ") + "."
+            case .unsafe(let issues):
+                "JustPrint's safety check refused the sliced file:\n" + issues.prefix(5).map(\.description).joined(separator: "\n")
+            case .empty: "Nothing to print: the slicer produced no layers. Is the model too thin or flat?"
+            }
+        }
+    }
+
+    public func slice(_ model: PlacedModel, settings: PrintSettings, workFolder: URL,
+                      progress: (@Sendable (Double) -> Void)? = nil) async throws -> Output {
+        try await slice([model], settings: settings, workFolder: workFolder, progress: progress)
+    }
+
+    /// Slices every model on the bed into one print.
+    public func slice(_ models: [PlacedModel], settings: PrintSettings, workFolder: URL,
+                      progress: (@Sendable (Double) -> Void)? = nil) async throws -> Output {
+        guard settings.problems.isEmpty else { throw Failure.settings(settings.problems) }
+        guard !models.isEmpty else { throw Failure.empty }
+        for model in models {
+            let blocking = model.problems.filter(\.blocksPrinting)
+            guard blocking.isEmpty else { throw Failure.placement(blocking) }
+        }
+
+        try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
+        let mesh = Mesh(vertices: models.flatMap { $0.transformedMesh().vertices })
+        let stl = workFolder.appendingPathComponent("model.stl")
+        try STL.binary(mesh).write(to: stl)
+
+        let resolved = try SettingsResolver(definitions: definitions, overrides: VoxelProfile.overrides(settings)).resolveAll()
+        let raw = try await engine.slice(stl: stl, settings: resolved, workFolder: workFolder, progress: progress)
+        let info = FlashPrintStyle.info(fromEngine: raw.gcode)
+        guard info.layerCount > 0 else { throw Failure.empty }
+
+        let program = FlashPrintStyle.program(engineGCode: raw.gcode, settings: settings, info: info,
+                                              engineVersion: engineVersion, appVersion: appVersion)
+        let report = GCodeCheck.check(program)
+        guard report.ok else { throw Failure.unsafe(report.issues) }
+
+        let header = GXHeader(
+            printSeconds: UInt32(max(info.printSeconds, 0)),
+            filamentMM: UInt32(max(info.filamentMM.rounded(), 0)),
+            infillPercent: UInt16(settings.infillPercent),
+            layerHeightMicrons: UInt16((settings.quality.layerHeight * 1000).rounded()),
+            shells: UInt16(settings.walls),
+            printSpeed: UInt16(settings.material.printSpeed),
+            bedTemp: UInt16(settings.effectiveBedTemp),
+            nozzleTemp: UInt16(settings.effectiveNozzleTemp))
+        let preview = GX.bmp(rgb: Thumbnail.render(mesh))
+        let gx = GX.write(header: header, preview: preview, gcode: Data(program.utf8))
+        // Filament is 1.75 mm across: grams = length × area × density.
+        let grams = info.filamentMM * .pi * 0.875 * 0.875 * settings.material.density / 1000
+        return Output(gx: gx, gcode: program, header: header, layerCount: info.layerCount, check: report, grams: grams)
+    }
+}

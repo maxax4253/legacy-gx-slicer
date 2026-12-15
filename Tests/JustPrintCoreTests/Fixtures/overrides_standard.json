@@ -1,0 +1,64 @@
+{
+  "adhesion_type" : "skirt",
+  "bottom_layers" : 3,
+  "cool_fan_enabled" : true,
+  "cool_fan_speed" : 100,
+  "gantry_height" : 150,
+  "infill_pattern" : "grid",
+  "infill_sparse_density" : 15,
+  "layer_height" : 0.17999999999999999,
+  "layer_height_0" : 0.27000000000000002,
+  "machine_center_is_zero" : true,
+  "machine_depth" : 150,
+  "machine_end_gcode" : "",
+  "machine_gcode_flavor" : "RepRap (Marlin\/Sprinter)",
+  "machine_head_with_fans_polygon" : [
+    [
+      -20,
+      10
+    ],
+    [
+      -20,
+      -10
+    ],
+    [
+      10,
+      10
+    ],
+    [
+      10,
+      -10
+    ]
+  ],
+  "machine_heated_bed" : true,
+  "machine_height" : 150,
+  "machine_name" : "Monoprice Voxel",
+  "machine_nozzle_size" : 0.40000000000000002,
+  "machine_start_gcode" : "",
+  "machine_width" : 150,
+  "material_bed_temp_prepend" : false,
+  "material_bed_temp_wait" : false,
+  "material_bed_temperature" : 50,
+  "material_bed_temperature_layer_0" : 50,
+  "material_density" : 1.24,
+  "material_diameter" : 1.75,
+  "material_final_print_temperature" : 210,
+  "material_initial_print_temperature" : 210,
+  "material_print_temp_prepend" : false,
+  "material_print_temp_wait" : false,
+  "material_print_temperature" : 210,
+  "material_print_temperature_layer_0" : 215,
+  "relative_extrusion" : false,
+  "retraction_amount" : 5,
+  "retraction_speed" : 25,
+  "skirt_gap" : 4,
+  "skirt_line_count" : 2,
+  "speed_layer_0" : 15,
+  "speed_print" : 60,
+  "speed_travel" : 80,
+  "support_enable" : false,
+  "support_structure" : "normal",
+  "support_type" : "buildplate",
+  "top_layers" : 4,
+  "wall_line_count" : 2
+}

@@ -1,0 +1,8 @@
+.build/
+build/
+*.app
+.DS_Store
+build.log
+.swiftpm/
+*.xcodeproj/
+xcuserdata/

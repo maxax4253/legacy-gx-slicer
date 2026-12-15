@@ -1,0 +1,158 @@
+import Foundation
+
+/// The Voxel's TCP protocol on port 8899, as used by reference/voxel_app.py
+/// (status, upload and start confirmed on a real printer; pause, resume and cancel not yet).
+///
+/// - Every command is sent as `~CMD\r\n`; the reply ends with a line that is just `ok`.
+/// - A conversation starts with `M601 S1` (take control) and ends with `M602` (release).
+/// - Upload: `M28 <size> 0:/user/<name>`, then 4096-byte blocks, each preceded by a 16-byte
+///   header (5A 5A A5 A5, block number, block length, CRC-32 of the block, all big-endian)
+///   and zero-padded to 4096. The printer answers each block. Then `M29`.
+/// - Start a stored file: `M23 0:/user/<name>`. Pause `M25`, resume `M24`, cancel `M26`.
+/// - Status: `M119` (state), `M105` (temperatures), `M27` (progress).
+public enum VoxelProtocol {
+    public static let port: UInt16 = 8899
+    public static let blockSize = 4096
+    public static let blockMagic: [UInt8] = [0x5A, 0x5A, 0xA5, 0xA5]
+
+    public static func command(_ text: String) -> Data { Data("~\(text)\r\n".utf8) }
+
+    /// True once `reply` contains a line that is exactly "ok" (what voxel_app.py waits for).
+    public static func isComplete(_ reply: String) -> Bool {
+        lf(reply).firstMatch(of: /(^|\n)ok\n/) != nil
+    }
+
+    /// Swift treats "\r\n" as one Character, which regexes for "\n" don't see. Use plain "\n".
+    static func lf(_ s: String) -> String {
+        s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    /// The printer said ok and nothing that looks like a refusal.
+    public static func isSuccess(_ reply: String) -> Bool {
+        let t = lf(reply).trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.firstMatch(of: /(^|\n)ok$/) != nil && t.range(of: "error|failed", options: [.regularExpression, .caseInsensitive]) == nil
+    }
+
+    /// One upload block: header plus the data padded to 4096 bytes.
+    public static func block(_ index: Int, _ chunk: Data) -> Data {
+        precondition(chunk.count <= blockSize)
+        var d = Data(blockMagic)
+        for v in [UInt32(index), UInt32(chunk.count), CRC32.checksum(chunk)] {
+            withUnsafeBytes(of: v.bigEndian) { d.append(contentsOf: $0) }
+        }
+        d.append(chunk)
+        if chunk.count < blockSize { d.append(Data(count: blockSize - chunk.count)) }
+        return d
+    }
+
+    /// Only letters, digits, dot, dash and underscore, like voxel_app.py.
+    public static func safeFileName(_ name: String) -> String {
+        var s = String(name.map { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) ? $0 : "_" })
+        if !s.lowercased().hasSuffix(".gx") { s += ".gx" }
+        return String(s.suffix(60))
+    }
+}
+
+// MARK: - Status
+
+public struct PrinterStatus: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case ready, heating, printing, paused, completed, busy, unknown(String)
+
+        public var title: String {
+            switch self {
+            case .ready: "Ready"
+            case .heating: "Heating"
+            case .printing: "Printing"
+            case .paused: "Paused"
+            case .completed: "Finished"
+            case .busy: "Busy"
+            case .unknown(let s): s.isEmpty ? "Unknown" : s.capitalized
+            }
+        }
+    }
+
+    public var state: State = .unknown("")
+    public var nozzle: Double?
+    public var nozzleTarget: Double?
+    public var bed: Double?
+    public var bedTarget: Double?
+    public var bytesDone: Int?
+    public var bytesTotal: Int?
+    public var layer: Int?
+    public var layerTotal: Int?
+    public var currentFile: String?
+    public var raw = ""
+
+    public init() {}
+
+    public var progress: Double? {
+        guard let d = bytesDone, let t = bytesTotal, t > 0 else { return nil }
+        return min(max(Double(d) / Double(t), 0), 1)
+    }
+
+    /// Parses the three status replies. The patterns accept the formats reported for
+    /// Flashforge Adventurer 3 firmware and ignore anything they don't recognise, so an
+    /// unexpected reply shows as "Unknown" instead of breaking anything.
+    /// (Exact Voxel reply text is on the real-printer checklist.)
+    public static func parse(m119: String, m105: String, m27: String) -> PrinterStatus {
+        var s = PrinterStatus()
+        let m119 = VoxelProtocol.lf(m119), m105 = VoxelProtocol.lf(m105), m27 = VoxelProtocol.lf(m27)
+        s.raw = [m119, m105, m27].joined(separator: "\n\n")
+
+        let machine = m119.firstMatch(of: /MachineStatus:\s*([A-Z_]+)/).map { String($0.1) } ?? ""
+        let move = m119.firstMatch(of: /MoveMode:\s*([A-Z_]+)/).map { String($0.1) } ?? ""
+        if let f = m119.firstMatch(of: /CurrentFile:[ \t]*([^\n]*)/) {
+            let name = f.1.trimmingCharacters(in: .whitespaces)
+            s.currentFile = name.isEmpty ? nil : name
+        }
+
+        if let t = m105.firstMatch(of: /T0?:\s*(-?[\d.]+)\s*\/\s*(-?[\d.]+)/) {
+            s.nozzle = Double(t.1); s.nozzleTarget = Double(t.2)
+        }
+        if let b = m105.firstMatch(of: /B:\s*(-?[\d.]+)\s*\/\s*(-?[\d.]+)/) {
+            s.bed = Double(b.1); s.bedTarget = Double(b.2)
+        }
+        if let p = m27.firstMatch(of: /byte\s+(\d+)\s*\/\s*(\d+)/) {
+            s.bytesDone = Int(p.1); s.bytesTotal = Int(p.2)
+        }
+        if let l = m27.firstMatch(of: /Layer:\s*(\d+)\s*\/\s*(\d+)/) {
+            s.layer = Int(l.1); s.layerTotal = Int(l.2)
+        }
+
+        switch machine {
+        case "READY": s.state = .ready
+        case "BUILDING_FROM_SD", "BUILDING":
+            if move == "PAUSED" || move == "PAUSING" {
+                s.state = .paused
+            } else if (s.bytesDone ?? 0) == 0, let n = s.nozzle, let nt = s.nozzleTarget, nt > 0, n < nt - 3 {
+                s.state = .heating
+            } else {
+                s.state = .printing
+            }
+        case "PAUSED": s.state = .paused
+        case "BUILDING_COMPLETED": s.state = .completed
+        case "BUSY": s.state = .busy
+        default: s.state = .unknown(machine)
+        }
+        return s
+    }
+}
+
+// MARK: - CRC-32 (same as zlib.crc32, which voxel_app.py uses)
+
+public enum CRC32 {
+    private static let table: [UInt32] = (0..<256).map { i in
+        var c = UInt32(i)
+        for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+        return c
+    }
+
+    public static func checksum(_ data: Data) -> UInt32 {
+        var c: UInt32 = 0xFFFF_FFFF
+        data.withUnsafeBytes { raw in
+            for b in raw { c = table[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8) }
+        }
+        return c ^ 0xFFFF_FFFF
+    }
+}
