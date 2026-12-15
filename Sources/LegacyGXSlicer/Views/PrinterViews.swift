@@ -24,6 +24,12 @@ struct ConnectPanel: View {
             }
             if printer.isBusy {
                 VStack(alignment: .leading, spacing: 6) {
+                    if printer.isWatchOnly {
+                        Label("Watching only: status, temperatures and progress still show, but nothing can be sent to the printer until it's free.",
+                              systemImage: "eye")
+                            .font(.caption.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("Close FlashPrint or a phone app if one is connected to the printer. If nothing else is, the printer is still holding on to a connection that was cut off: it lets go only when it's switched off and on again. Wait until the print has finished before doing that.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +86,7 @@ struct ConnectPanel: View {
             }
             .font(.caption)
 
-            if printer.isOnline, let s = printer.status {
+            if printer.canShowStatus, let s = printer.status {
                 DisclosureGroup("Printer replies", isExpanded: $showReplies) {
                     ScrollView {
                         Text(([printer.machine?.raw].compactMap { $0 } + [s.raw]).joined(separator: "\n\n"))
@@ -242,6 +248,8 @@ private struct PrinterList: View {
     private func subtitle(_ p: FoundPrinter, current: Bool) -> String {
         var parts = [state.useSimulatedPrinter ? "on this Mac" : p.host]
         if current, let s = state.printer.status, state.printer.isOnline { parts.append(s.state.title) }
+        else if current, let s = state.printer.status, state.printer.isWatchOnly { parts.append("\(s.state.title) · watching only") }
+        else if current, state.printer.isBusy { parts.append("busy with another program") }
         else if current, case .lost = state.printer.link { parts.append("can't reach it") }
         else if let t = p.type, t != p.name { parts.append(t) }
         return parts.joined(separator: " · ")
@@ -327,7 +335,8 @@ struct StatusBar: View {
 
     private var dotColor: Color {
         let p = state.printer
-        guard p.isOnline else { return p.link.color }
+        guard p.canShowStatus else { return p.link.color }
+        if p.isWatchOnly { return .orange }
         switch p.status?.state {
         case .printing, .heating: return Theme.accent
         case .paused: return .yellow
@@ -342,15 +351,17 @@ struct StatusBar: View {
         case .sending(let what): return what
         case .idle: break
         }
-        guard p.isOnline, let s = p.status else {
+        guard p.canShowStatus, let s = p.status else {
+            if p.isBusy { return "Printer busy with another program" }
             return p.link == .off ? "No printer connected" : p.link.title
         }
+        let watching = p.isWatchOnly ? " · watching only" : ""
         switch s.state {
         case .printing, .heating, .paused:
-            if let f = p.jobName { return "\(s.state.title) · \(f)" }
-            return s.state.title
+            if let f = p.jobName { return "\(s.state.title) · \(f)\(watching)" }
+            return s.state.title + watching
         default:
-            return "\(s.state.title) · \(state.printerAddressLabel)"
+            return "\(s.state.title) · \(state.printerAddressLabel)\(watching)"
         }
     }
 

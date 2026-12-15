@@ -131,7 +131,9 @@ import Testing
     #expect(await c.isBusy)
     #expect(await !c.isOnline)
     // Nothing but M601 was sent while busy: no M602 that could take control from someone else.
-    #expect(mock.commands == ["M601 S1"])
+    // (The status question after it is asked without control, so it can't take any.)
+    #expect(mock.commands.first == "M601 S1")
+    #expect(!mock.commands.contains("M602"))
     // Still listed by discovery, without a name.
     let port = mock.port
     #expect(await Task.detached { VoxelClient.identify(host: "127.0.0.1", port: port) }.value != nil)
@@ -158,4 +160,51 @@ import Testing
     try await Task.sleep(for: .milliseconds(100))
     #expect(!mock.controlHeldElsewhere)
     #expect(mock.commands.last == "M602")
+}
+
+@MainActor @Test func busyPrinterCanStillBeWatched() async throws {
+    let mock = MockVoxel()
+    mock.timing = .init(heatSeconds: 0.1, printSeconds: 600)
+    try mock.start()
+    defer { mock.stop() }
+    // Something else started a print and holds control; the printer answers status without control.
+    mock.startFromPrinterScreen(name: "other.gx", gx: try Data(contentsOf: URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("samples/cube_20mm.gx")))
+    mock.controlHeldElsewhere = true
+    mock.answersStatusWithoutControl = true
+    let c = PrinterController()
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(c.isBusy)
+    #expect(c.isWatchOnly)
+    #expect(c.canShowStatus)
+    #expect(!c.isOnline)
+    #expect(c.status?.state.isActive == true)
+    #expect(c.jobName == "other.gx")
+    // Nothing that needs control is offered or sent.
+    c.requestCancel()
+    #expect(c.pending == nil)
+    await c.pause()
+    #expect(!mock.commands.contains("M25"))
+    #expect(!mock.commands.contains("M602"))   // never "lets go" of someone else's control
+    // When control is free again, it's a normal connection.
+    mock.controlHeldElsewhere = false
+    await c.refresh()
+    #expect(c.isOnline)
+    #expect(!c.isWatchOnly)
+    c.disconnect()
+}
+
+@MainActor @Test func busyPrinterThatWontAnswerShowsNoStatus() async throws {
+    let mock = MockVoxel()
+    try mock.start()
+    defer { mock.stop() }
+    mock.controlHeldElsewhere = true
+    mock.answersStatusWithoutControl = false
+    let c = PrinterController()
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(c.isBusy)
+    #expect(!c.isWatchOnly)
+    #expect(!c.canShowStatus)
+    c.disconnect()
 }

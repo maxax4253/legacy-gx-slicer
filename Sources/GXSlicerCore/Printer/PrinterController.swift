@@ -68,6 +68,12 @@ public final class PrinterController {
     public private(set) var machine: MachineInfo?
     /// The printer answered "Control failed": another program has it. Retried every few seconds.
     public private(set) var isBusy = false
+    /// While busy: the printer still answers status questions without control, so its status,
+    /// temperatures and progress are shown. Nothing can be sent until control is free.
+    public private(set) var isWatchOnly = false
+
+    /// Status can be shown: connected, or watching a printer another program controls.
+    public var canShowStatus: Bool { status != nil && (isOnline || isWatchOnly) }
     public private(set) var port: UInt16 = VoxelProtocol.port
     /// Shown to the user; the latest error or result.
     public var message: String?
@@ -153,6 +159,7 @@ public final class PrinterController {
             if case .badAddress = error as? PrinterError { client = nil; link = .off; return }
             link = .lost(error.localizedDescription)
             isBusy = error as? PrinterError == .busy
+            if isBusy, let c = client { await watch(c) }
             // Keep trying: a printer that's busy, rebooting or briefly off Wi-Fi comes back by itself.
             startPolling()
         }
@@ -174,6 +181,7 @@ public final class PrinterController {
         client = nil
         link = .off
         isBusy = false
+        isWatchOnly = false
         machine = nil
         activity = .idle
         pending = nil
@@ -202,6 +210,7 @@ public final class PrinterController {
             update(s)
             failures = 0
             isBusy = false
+            isWatchOnly = false
             if link != .online {
                 link = .online
                 message = nil
@@ -215,14 +224,30 @@ public final class PrinterController {
                 isBusy = true
                 message = error.localizedDescription
                 if link != .online || failures >= 3 { link = .lost(error.localizedDescription) }
+                await watch(c)
                 return
             }
+            if failures >= 3 { isWatchOnly = false }
             if failures >= 3, link == .online {
                 link = .lost(error.localizedDescription)
                 if status?.state.isActive == true { onEvent?(.lostDuringPrint) }
             } else if failures >= 3 {
                 link = .lost(error.localizedDescription)
             }
+        }
+    }
+
+    /// The printer is busy with another program: read its status without control, if it allows that.
+    private func watch(_ c: VoxelClient) async {
+        do {
+            let s = try await c.statusWithoutControl()
+            guard client === c, isBusy else { return }
+            if case .unknown = s.state { isWatchOnly = false; return }
+            update(s)
+            isWatchOnly = true
+        } catch {
+            guard client === c else { return }
+            isWatchOnly = false
         }
     }
 
@@ -345,7 +370,7 @@ public final class PrinterController {
     // MARK: Pause (acts at once)
 
     public func pause() async {
-        guard let c = client, status?.state == .printing || status?.state == .heating else { return }
+        guard isOnline, let c = client, status?.state == .printing || status?.state == .heating else { return }
         activity = .sending("Pausing…")
         defer { activity = .idle }
         do {

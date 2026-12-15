@@ -116,7 +116,7 @@ struct LegacyGXSlicerApp: App {
         }
 
         // While connected: progress in the menu bar, so the window can be closed during a print.
-        MenuBarExtra(isInserted: Binding(get: { state.printer.isOnline }, set: { _ in })) {
+        MenuBarExtra(isInserted: Binding(get: { state.printer.canShowStatus }, set: { _ in })) {
             PrinterMenuBarContent()
                 .environment(state)
         } label: {

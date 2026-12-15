@@ -176,6 +176,21 @@ public final class VoxelClient: Sendable {
         return PrinterStatus.parse(m119: replies[0], m105: replies[1], m27: replies[2])
     }
 
+    /// The same status, asked without taking control (no M601/M602), for watching a printer
+    /// that another program has control of. Throws if the printer won't answer that way.
+    public func statusWithoutControl() async throws -> PrinterStatus {
+        let host = host, port = port
+        return try await withCheckedThrowingContinuation { cont in
+            queue.async {
+                cont.resume(with: Result {
+                    let c = try VoxelConnection(host: host, port: port, connectTimeout: 5, ioTimeout: 5)
+                    let r = [try c.command("M119"), try c.command("M105"), try c.command("M27")]
+                    return PrinterStatus.parse(m119: r[0], m105: r[1], m27: r[2])
+                })
+            }
+        }
+    }
+
     /// The printer's type and name (M115). Doesn't change anything on the printer.
     public func machineInfo() async throws -> MachineInfo? {
         let reply = try await session { c in try c.command("M115") }

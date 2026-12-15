@@ -30,6 +30,13 @@ public final class MockVoxel: @unchecked Sendable {
         set { lock.withLock { _held = newValue } }
     }
     private var _held = false
+    /// Whether status questions (M115, M119, M105, M27) are answered without M601 first.
+    /// Unknown for the real Voxel, so both ways are tested.
+    public var answersStatusWithoutControl: Bool {
+        get { lock.withLock { _peek } }
+        set { lock.withLock { _peek = newValue } }
+    }
+    private var _peek = false
     public var timing: Timing {
         get { lock.withLock { _timing } }
         set { lock.withLock { _timing = newValue } }
@@ -171,7 +178,8 @@ public final class MockVoxel: @unchecked Sendable {
             lock.withLock { log.append(cmd) }
             let code = String(cmd.split(separator: " ").first ?? "")
 
-            if code != "M601" && !inSession {
+            let peeking = ["M115", "M119", "M105", "M27"].contains(code) && lock.withLock { _peek }
+            if code != "M601" && !inSession && !peeking {
                 reply("CMD \(code) Received.\nError: no control, send M601 first\nok\n")
                 continue
             }
