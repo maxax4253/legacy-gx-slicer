@@ -72,6 +72,11 @@ final class AppState {
 
     /// Faces needing support, per model as placed now (worked out in the background).
     var overhangs: [UUID: OverhangReport] = [:]
+    /// Mesh problems per model (holes, flipped faces…), worked out after loading.
+    var meshReports: [UUID: MeshReport] = [:]
+    /// What the last repair fixed, shown on the model's card.
+    var repairResults: [UUID: MeshReport] = [:]
+    var repairing: Set<UUID> = []
     /// Those faces as red layers drawn over each model (in the model's own coordinates).
     var overhangMeshes: [UUID: MeshResource] = [:]
     fileprivate var overhangKeys: [UUID: ModelTransform] = [:]
@@ -172,13 +177,18 @@ final class AppState {
     private var sliceTask: Task<Void, Never>?
     private var pipeline: SlicePipeline?
 
-    /// Each step remembers the transforms of the models it changed.
-    private var undoStack: [[UUID: ModelTransform]] = []
-    private var redoStack: [[UUID: ModelTransform]] = []
+    /// Each step remembers what it changed: the transforms of some models, or (for deleting
+    /// and repairing) the whole set of models. Meshes are shared, not copied, so this is cheap.
+    enum UndoStep {
+        case transforms([UUID: ModelTransform])
+        case models([LoadedModel], selected: UUID?)
+    }
+    private var undoStack: [UndoStep] = []
+    private var redoStack: [UndoStep] = []
     private var dragStart: ModelTransform?
 
-    var canUndo: Bool { !models.isEmpty && !undoStack.isEmpty }
-    var canRedo: Bool { !models.isEmpty && !redoStack.isEmpty }
+    var canUndo: Bool { !undoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     // MARK: Loading
 
@@ -245,6 +255,7 @@ final class AppState {
         }
         models += new
         selectedID = new.last?.id
+        for m in new { checkMesh(m) }
         if models.count == new.count {
             undoStack = []
             redoStack = []
@@ -255,30 +266,86 @@ final class AppState {
         }
     }
 
-    /// Removes the selected model.
-    func removeModel() {
-        guard let id = selectedID, let i = models.firstIndex(where: { $0.id == id }) else { return }
-        cancelSlice()
-        models.remove(at: i)
-        selectedID = models.isEmpty ? nil : models[min(i, models.count - 1)].id
-        if models.isEmpty { clearHistory() }
+    // MARK: Checking and repairing meshes
+
+    /// Looks for holes, flipped faces and other mesh problems in the background.
+    func checkMesh(_ m: LoadedModel) {
+        let id = m.id, mesh = m.placed.base
+        Task {
+            let report = await Task.detached(priority: .utility) { MeshRepair.check(mesh) }.value
+            if models.contains(where: { $0.id == id }) { meshReports[id] = report }
+        }
     }
 
-    /// Takes everything off the bed.
+    /// Repairs one model's mesh: joins loose corners, removes broken and duplicate faces, turns
+    /// flipped and inside-out faces round and closes holes. Keeps its place. Can be undone.
+    func repairModel(_ id: UUID? = nil) {
+        guard let id = id ?? selectedID, let old = models.first(where: { $0.id == id }), !repairing.contains(id) else { return }
+        repairing.insert(id)
+        Task {
+            defer { repairing.remove(id) }
+            let base = old.placed.base, transform = old.placed.transform
+            let (mesh, report) = await Task.detached(priority: .userInitiated) { MeshRepair.repair(base) }.value
+            guard let i = models.firstIndex(where: { $0.id == id }) else { return }
+            if report.isClean {
+                meshReports[id] = report
+                repairResults[id] = report
+                return
+            }
+            var placed = await Task.detached(priority: .userInitiated) { PlacedModel(mesh: mesh) }.value
+            placed.setTransform(transform)
+            guard let resource = try? await BedScene.meshResource(for: placed.base),
+                  let j = models.firstIndex(where: { $0.id == id }), j == i else { return }
+            cancelSlice()
+            recordModels()
+            let fixed = LoadedModel(name: old.name, triangleCount: placed.base.triangleCount,
+                                    renderMesh: resource, placed: placed)
+            models[j] = fixed
+            if selectedID == id { selectedID = fixed.id }
+            meshReports[fixed.id] = MeshRepair.check(placed.base)
+            repairResults[fixed.id] = report
+        }
+    }
+
+    /// Removes the selected model. Can be undone.
+    func removeModel() {
+        guard let id = selectedID else { return }
+        removeModel(id)
+    }
+
+    /// Removes one model. Can be undone.
+    func removeModel(_ id: UUID) {
+        guard let i = models.firstIndex(where: { $0.id == id }) else { return }
+        cancelSlice()
+        recordModels()
+        models.remove(at: i)
+        if selectedID == id { selectedID = models.isEmpty ? nil : models[min(i, models.count - 1)].id }
+        if models.isEmpty { leaveModelTools() }
+    }
+
+    /// Takes everything off the bed. Can be undone.
     func clearBed() {
+        guard !models.isEmpty else { return }
         cancelSlice()
         slice = .idle
+        recordModels()
         models = []
         selectedID = nil
-        clearHistory()
+        leaveModelTools()
     }
 
-    private func clearHistory() {
-        undoStack = []
-        redoStack = []
+    private func leaveModelTools() {
         if tool.needsModel { tool = .view }
         pickingFlatFace = false
     }
+
+    /// Remembers every model as it is now, for undoing a delete or repair.
+    func recordModels() {
+        undoStack.append(.models(models, selected: selectedID))
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        redoStack = []
+    }
+
 
     func select(model id: UUID) {
         guard models.contains(where: { $0.id == id }) else { return }
@@ -330,7 +397,7 @@ final class AppState {
     }
 
     private func record(_ before: [UUID: ModelTransform]) {
-        undoStack.append(before)
+        undoStack.append(.transforms(before))
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack = []
     }
@@ -358,16 +425,26 @@ final class AppState {
         undoStack.append(apply(step))
     }
 
-    /// Sets the given transforms and returns the ones they replaced.
-    private func apply(_ step: [UUID: ModelTransform]) -> [UUID: ModelTransform] {
-        var old = [UUID: ModelTransform]()
-        for i in models.indices {
-            guard let t = step[models[i].id] else { continue }
-            old[models[i].id] = models[i].placed.transform
-            models[i].placed.setTransform(t)
+    /// Puts back what the step remembers and returns the step that undoes that.
+    private func apply(_ step: UndoStep) -> UndoStep {
+        switch step {
+        case .transforms(let transforms):
+            var old = [UUID: ModelTransform]()
+            for i in models.indices {
+                guard let t = transforms[models[i].id] else { continue }
+                old[models[i].id] = models[i].placed.transform
+                models[i].placed.setTransform(t)
+            }
+            if let id = transforms.keys.first, models.contains(where: { $0.id == id }) { selectedID = id }
+            return .transforms(old)
+        case .models(let snapshot, let selected):
+            let current = UndoStep.models(models, selected: selectedID)
+            cancelSlice()
+            models = snapshot
+            selectedID = selected ?? models.first?.id
+            if models.isEmpty { leaveModelTools() }
+            return current
         }
-        if let id = step.keys.first, models.contains(where: { $0.id == id }) { selectedID = id }
-        return old
     }
 
     // MARK: Lay flat
@@ -475,6 +552,8 @@ extension AppState {
                 guard !Task.isCancelled else { return }
                 self.slice = .done(SliceOutcome(output: output, placement: placement,
                                                 settings: settings, modelName: name))
+                // Show what will print: layers, supports, raft and all.
+                if !self.isPreviewing { self.togglePreview() }
             } catch is CancellationError {
                 self.slice = .idle
             } catch CuraEngineRunner.RunError.cancelled {

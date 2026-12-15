@@ -134,6 +134,13 @@ struct SceneInput: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
+            // Delete / forward delete removes the selected model (only while the 3D view has the
+            // keyboard, so it can't fire while typing a number in a panel).
+            if let state, !state.isPreviewing, state.model != nil,
+               event.specialKey == .delete || event.specialKey == .deleteForward {
+                state.removeModel()
+                return
+            }
             guard let state, state.isPreviewing else { return super.keyDown(with: event) }
             switch event.specialKey {
             case .upArrow?, .rightArrow?: state.stepPreview(event.modifierFlags.contains(.shift) ? 10 : 1)
@@ -205,8 +212,33 @@ struct SceneInput: NSViewRepresentable {
             }
         }
 
+        /// Right-drag pans; a right-click without dragging on a model opens its menu.
+        private var rightDown: NSPoint?
+
+        override func rightMouseDown(with event: NSEvent) {
+            window?.makeFirstResponder(self)
+            rightDown = event.locationInWindow
+        }
+
         override func rightMouseDragged(with event: NSEvent) {
+            if let start = rightDown, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 3 {
+                rightDown = nil
+            }
             camera { $0.pan(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
+        }
+
+        override func rightMouseUp(with event: NSEvent) {
+            defer { rightDown = nil }
+            guard rightDown != nil, let state, !state.isPreviewing, let r = ray(for: event), let hit = pick(r) else { return }
+            state.select(model: hit.id)
+            let menu = NSMenu()
+            let id = hit.id
+            menu.addItem(ClosureMenuItem("Duplicate") { state.select(model: id); state.duplicateModel() })
+            menu.addItem(ClosureMenuItem("Lay Flat") { state.select(model: id); state.layFlatAutomatically() })
+            menu.addItem(ClosureMenuItem("Repair Mesh") { state.repairModel(id) })
+            menu.addItem(.separator())
+            menu.addItem(ClosureMenuItem("Delete") { state.removeModel(id) })
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
         }
 
         override func otherMouseDragged(with event: NSEvent) { rightMouseDragged(with: event) }
@@ -229,4 +261,16 @@ struct SceneInput: NSViewRepresentable {
             camera { $0.zoom(factor: 1 / max(0.2, 1 + m)) }
         }
     }
+}
+
+/// A menu item that runs a closure.
+final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError("not used") }
+    @objc private func fire() { run() }
 }

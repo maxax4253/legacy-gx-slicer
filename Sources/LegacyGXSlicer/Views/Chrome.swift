@@ -172,6 +172,14 @@ struct ModelListCard: View {
                                     .font(.system(size: 10))
                                 Text(m.name).lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
+                                if selected {
+                                    Button { state.removeModel(m.id) } label: {
+                                        Image(systemName: "trash").font(.system(size: 10))
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                    .help("Remove \(m.name) (⌘⌫ or Delete)")
+                                }
                             }
                             .font(.system(size: 12))
                             .padding(.horizontal, 6)
@@ -180,6 +188,7 @@ struct ModelListCard: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { ModelActions(id: m.id) }
                     }
                 }
             }
@@ -225,6 +234,22 @@ struct ModelInfoCard: View {
             Text("\(model.triangleCount.formatted()) triangles")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
+            if let r = state.repairResults[model.id] {
+                Label(r.isClean ? "Checked: no problems found" : "Repaired: \(r.summary)",
+                      systemImage: "checkmark.seal.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let r = state.meshReports[model.id], !r.isClean {
+                Label("Mesh problems: \(r.summary)", systemImage: "bandage.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(state.repairing.contains(model.id) ? "Repairing…" : "Repair") { state.repairModel(model.id) }
+                    .controlSize(.small)
+                    .disabled(state.repairing.contains(model.id))
+                    .help("Close holes, turn flipped faces round and remove broken ones. Can be undone.")
+            }
             if state.overlappingIDs.contains(model.id) {
                 Label("Touches another model. They'd print stuck together.", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .medium))
@@ -281,3 +306,17 @@ extension PlacementProblem {
 
 // MARK: - Bottom status bar
 
+
+/// The same actions on a model wherever it's right-clicked (model list, model card).
+struct ModelActions: View {
+    @Environment(AppState.self) private var state
+    let id: UUID
+
+    var body: some View {
+        Button("Duplicate") { state.select(model: id); state.duplicateModel() }
+        Button("Lay Flat") { state.select(model: id); state.layFlatAutomatically() }
+        Button("Repair Mesh") { state.repairModel(id) }
+        Divider()
+        Button("Delete", role: .destructive) { state.removeModel(id) }
+    }
+}

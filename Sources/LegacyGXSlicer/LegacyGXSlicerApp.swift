@@ -85,6 +85,10 @@ struct LegacyGXSlicerApp: App {
                 }
                 .disabled(state.model == nil)
                 Divider()
+                Button("Repair Mesh") { state.repairModel() }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(state.model == nil)
+                Divider()
                 Button("Centre on Bed") { state.edit { $0.centreOnBed() } }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Drop to Bed") { state.edit { $0.dropToBed() } }
