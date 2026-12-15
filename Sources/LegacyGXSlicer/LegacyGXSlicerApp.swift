@@ -146,6 +146,17 @@ enum Appearance: String, CaseIterable, Identifiable {
 /// Lets Finder's "Open With" and dropping on the Dock icon hand STL files to the app.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var state: AppState?
+    private var termSignal: DispatchSourceSignal?
+
+    /// "kill" and logging out send SIGTERM, which would end the app mid-conversation with the
+    /// printer. Turn it into a normal quit so the conversation finishes first.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        termSignal = source
+    }
 
     /// Closing the window quits, unless a print is running: then Legacy GX Slicer stays in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

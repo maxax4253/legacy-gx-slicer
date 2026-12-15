@@ -627,7 +627,7 @@ extension AppState {
 
     func shutDown() {
         stopCamera()
-        printer.disconnect()
+        printer.shutDown()
         mock?.stop()
         mockPeripherals?.stop()
     }

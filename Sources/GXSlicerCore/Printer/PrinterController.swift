@@ -134,12 +134,12 @@ public final class PrinterController {
         }
     }
 
-    /// For a printer stuck on "Control failed" after a program quit without letting go: sends
-    /// M602 (release control) and tries again. Doesn't move or heat anything.
-    public func releaseControl() async {
-        guard let c = client else { return }
-        try? await c.releaseControl()
-        await refresh()
+    /// For quitting: stops, then waits for a conversation in progress to end properly (with
+    /// M602), so the printer isn't left thinking a vanished program still controls it.
+    public func shutDown(timeout: TimeInterval = 3) {
+        let c = client
+        disconnect()
+        c?.waitUntilIdle(timeout: timeout)
     }
 
     public func disconnect() {

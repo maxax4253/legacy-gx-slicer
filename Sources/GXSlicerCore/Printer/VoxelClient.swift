@@ -25,7 +25,7 @@ public enum PrinterError: Error, LocalizedError, Equatable {
         case .unsafe(let why): "Not sent: \(why)"
         case .notReady(let why): why
         case .cancelled: "Cancelled."
-        case .busy: "Another program has control of the printer (FlashPrint, a phone app, or another copy of Legacy GX Slicer). This app keeps trying and reconnects as soon as it's free."
+        case .busy: "The printer says another program has control of it. This app keeps trying and reconnects as soon as it's free."
         }
     }
 }
@@ -184,21 +184,6 @@ public final class VoxelClient: Sendable {
         return (try? c.command("M115")).flatMap(MachineInfo.parse)
     }
 
-    /// Sends only M602 ("release control") on a new connection, for a printer stuck saying
-    /// "Control failed" after a program quit without letting go. Doesn't move or heat anything.
-    /// If another program really is using the printer, it may lose control.
-    public func releaseControl() async throws {
-        let host = host, port = port
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            queue.async {
-                cont.resume(with: Result {
-                    let c = try VoxelConnection(host: host, port: port, ioTimeout: 5)
-                    _ = try? c.command("M602")
-                })
-            }
-        }
-    }
-
     /// Pause stops the print where it is, so it doesn't need a confirmation.
     public func pause() async throws { try await session { c in _ = try c.command("M25") } }
 
@@ -245,6 +230,14 @@ public final class VoxelClient: Sendable {
 
     /// Cancel can't be undone.
     func cancel() async throws { try await session { c in _ = try c.command("M26") } }
+
+    /// Waits (up to `timeout`) for the conversation in progress to finish, so it ends with M602.
+    /// A conversation cut off after M601 leaves the Voxel "controlled" until it's restarted.
+    public func waitUntilIdle(timeout: TimeInterval) {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
 
     // MARK: -
 

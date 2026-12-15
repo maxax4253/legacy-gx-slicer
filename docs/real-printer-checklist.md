@@ -53,6 +53,15 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
 15. Close the Legacy GX Slicer window during a print: the printer icon with the percentage should stay
     in the menu bar, and a notification should appear when the print finishes.
 
+## Found on the real Voxel (2026-12-15)
+
+- Status, temperatures and progress read correctly while printing; M115 gives the name "Voxel".
+- No network camera: nothing answers on ports 8080, 80, 8081 or 8000.
+- Control is one program at a time. A connection cut off after `M601 S1` without `M602` leaves
+  the printer answering "Control failed" to everyone, and `M602` from a new connection doesn't
+  free it: only switching the printer off and on does. The app now always finishes its
+  conversation before quitting (also on SIGTERM).
+
 ## D. Things I couldn't know without the printer
 
 - Exact status wording (MachineStatus / MoveMode values while heating, paused and finished).

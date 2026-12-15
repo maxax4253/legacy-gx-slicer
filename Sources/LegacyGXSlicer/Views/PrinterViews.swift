@@ -24,11 +24,9 @@ struct ConnectPanel: View {
             }
             if printer.isBusy {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Close FlashPrint or the printer's phone app if one is open. If nothing else is using the printer (for example after this app was force-quit), release its control. That doesn't move, heat or stop anything.")
+                    Text("Close FlashPrint or a phone app if one is connected to the printer. If nothing else is, the printer is still holding on to a connection that was cut off: it lets go only when it's switched off and on again. Wait until the print has finished before doing that.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Release Control") { Task { await printer.releaseControl() } }
-                        .help("Sends M602 (release control) to the printer, then reconnects")
                 }
             }
 

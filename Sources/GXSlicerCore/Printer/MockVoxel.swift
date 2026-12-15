@@ -22,7 +22,9 @@ public final class MockVoxel: @unchecked Sendable {
     public private(set) var port: UInt16 = 0
     /// The name it gives in reply to M115. Set before `start()`.
     public var machineName = "Voxel (simulated)"
-    /// Pretend another program has control: M601 answers "Control failed." until an M602 arrives.
+    /// Another program has control: M601 answers "Control failed." Like the real Voxel, only a
+    /// restart (here: setting this to false) frees it, and a connection cut off after M601
+    /// without M602 sets it.
     public var controlHeldElsewhere: Bool {
         get { lock.withLock { _held } }
         set { lock.withLock { _held = newValue } }
@@ -169,12 +171,6 @@ public final class MockVoxel: @unchecked Sendable {
             lock.withLock { log.append(cmd) }
             let code = String(cmd.split(separator: " ").first ?? "")
 
-            if code == "M602" && !inSession {
-                // Releasing from a fresh connection frees control held by someone else.
-                lock.withLock { _held = false }
-                reply("CMD M602 Received.\nControl Release.\nok\n")
-                return
-            }
             if code != "M601" && !inSession {
                 reply("CMD \(code) Received.\nError: no control, send M601 first\nok\n")
                 continue
@@ -253,6 +249,8 @@ public final class MockVoxel: @unchecked Sendable {
                 reply("CMD \(code) Received.\nok\n")
             }
         }
+        // The client went away after M601 without M602: the real Voxel stays "controlled".
+        if inSession { lock.withLock { _held = true } }
     }
 
     /// What the pretend printer is doing, for the pretend camera.

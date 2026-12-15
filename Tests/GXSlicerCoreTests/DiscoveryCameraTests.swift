@@ -135,10 +135,27 @@ import Testing
     // Still listed by discovery, without a name.
     let port = mock.port
     #expect(await Task.detached { VoxelClient.identify(host: "127.0.0.1", port: port) }.value != nil)
-    // Releasing frees it and the app reconnects.
-    await c.releaseControl()
+    // Once the printer is free (restarted), the app reconnects by itself.
+    mock.controlHeldElsewhere = false
+    await c.refresh()
     #expect(await c.isOnline)
     #expect(await !c.isBusy)
     #expect(await c.machine?.name == "Voxel (simulated)")
     await c.disconnect()
+}
+
+@Test func shuttingDownFinishesTheConversation() async throws {
+    let mock = MockVoxel()
+    try mock.start()
+    defer { mock.stop() }
+    let c = await PrinterController()
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(await c.isOnline)
+    // Quit while a status check is under way: it must still end with M602.
+    let poll = Task { await c.refresh() }
+    await c.shutDown()
+    _ = await poll.value
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(!mock.controlHeldElsewhere)
+    #expect(mock.commands.last == "M602")
 }
