@@ -3,7 +3,7 @@ import math, struct, sys, pathlib
 
 def write(path, tris):
     with open(path, "wb") as f:
-        f.write(b"JustPrint sample".ljust(80, b"\0"))
+        f.write(b"Legacy GX Slicer sample".ljust(80, b"\0"))
         f.write(struct.pack("<I", len(tris)))
         for a, b, c in tris:
             f.write(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0))
@@ -47,7 +47,7 @@ def write_obj(path, tris):
         verts += t
         faces.append((base + 1, base + 2, base + 3))
     with open(path, "w") as f:
-        f.write("# JustPrint sample\n")
+        f.write("# Legacy GX Slicer sample\n")
         f.writelines(f"v {x} {y} {z}\n" for x, y, z in verts)
         f.writelines(f"f {a} {b} {c}\n" for a, b, c in faces)
 

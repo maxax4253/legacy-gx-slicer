@@ -1,4 +1,4 @@
-// Draws JustPrint's app icon (original artwork): printed layers stacking up under a nozzle,
+// Draws Legacy GX Slicer's app icon (original artwork): printed layers stacking up under a nozzle,
 // on a teal tile. Run: swift scripts/make_icon.swift OUT_DIR  → OUT_DIR/AppIcon.iconset/*.png
 import AppKit
 

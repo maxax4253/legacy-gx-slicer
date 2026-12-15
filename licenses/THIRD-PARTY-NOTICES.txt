@@ -1,7 +1,7 @@
-JustPrint – third-party software
+Legacy GX Slicer – third-party software
 =================================
 
-JustPrint runs CuraEngine 5.14.1 by UltiMaker as a separate, unmodified program
+Legacy GX Slicer runs CuraEngine 5.14.1 by UltiMaker as a separate, unmodified program
 (Contents/Helpers/CuraEngine). The files below come from the official UltiMaker Cura 5.14.1
 release for macOS (Apple Silicon), signed by Ultimaker B.V.
 
@@ -18,8 +18,8 @@ oneTBB 2022.3.0               Apache-2.0        Apache-2.0.txt
                                                 https://github.com/uxlfoundation/oneTBB
 
 Source code: the complete corresponding source of CuraEngine and of the LGPL libraries is
-available at the links above, at the tags listed. On request, the JustPrint authors will
-provide a copy of that source for at least three years from the date of each JustPrint release.
+available at the links above, at the tags listed. On request, the Legacy GX Slicer authors will
+provide a copy of that source for at least three years from the date of each Legacy GX Slicer release.
 
 The following components are compiled into CuraEngine or its libraries; their notices follow.
 

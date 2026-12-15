@@ -1,10 +1,10 @@
-# JustPrint .gx output compared with FlashPrint's rod_cover.gx
+# Legacy GX Slicer .gx output compared with FlashPrint's rod_cover.gx
 
-Checked with `jptool inspect` and the tests in `Tests/JustPrintCoreTests/SlicingTests.swift`.
+Checked with `gxtool inspect` and the tests in `Tests/GXSlicerCoreTests/SlicingTests.swift`.
 
 ## Header (58 bytes)
 
-| Offset | Field | rod_cover.gx | How it was confirmed | JustPrint writes |
+| Offset | Field | rod_cover.gx | How it was confirmed | Legacy GX Slicer writes |
 |---|---|---|---|---|
 | 0x00 | magic | `xgcode 1.0\n` + 5 × 0 | — | same |
 | 0x10 | preview offset | 58 | preview starts there | 58 |
@@ -25,12 +25,12 @@ Reading rod_cover.gx and writing it back gives the identical 7,651,724 bytes (te
 
 ## Preview
 
-80 × 60, 24-bit, bottom-up BMP, 14,454 bytes. JustPrint's 54-byte BMP header is byte-for-byte
-the same as FlashPrint's (test). The picture is JustPrint's own: the model in teal on black.
+80 × 60, 24-bit, bottom-up BMP, 14,454 bytes. Legacy GX Slicer's 54-byte BMP header is byte-for-byte
+the same as FlashPrint's (test). The picture is Legacy GX Slicer's own: the model in teal on black.
 
 ## G-code
 
-| | FlashPrint | JustPrint |
+| | FlashPrint | Legacy GX Slicer |
 |---|---|---|
 | Start block | M118 extents, M140/M104 heat, M104 S0 T1, M107, M900, G90, G28, M132, G1 Z50, G161, M7, M6, M651 S255, M108 | **same commands, same order** |
 | End block | M104 S0 T0 … M18 | **identical lines** |
@@ -43,7 +43,7 @@ the same as FlashPrint's (test). The picture is JustPrint's own: the model in te
 | Fan | `M106` at start | `M106 S255` from layer 2 |
 | Comments | FlashPrint keys (`;machine_type: Adventurer 3 Series` …) | the same keys, plus Cura's `;LAYER:` / `;TYPE:` |
 
-Every JustPrint file is checked before it can be saved: allowed commands only, X/Y within
+Every Legacy GX Slicer file is checked before it can be saved: allowed commands only, X/Y within
 ±75.5 mm, Z within 0–150 mm, nozzle ≤ 240 °C, bed ≤ 100 °C (header and G-code).
 
 ## Still to confirm on the real printer

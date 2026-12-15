@@ -1,0 +1,325 @@
+import Foundation
+import Testing
+@testable import GXSlicerCore
+
+private let projectRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+private let rodCover = projectRoot.appendingPathComponent("reference/rod_cover.gx")
+
+/// rod_cover.gx with only its first ~40 kB of G-code (start block and first moves), so
+/// controller tests upload quickly. Same header, so same temperatures and times.
+private let smallGX: Data = {
+    let f = try! GX.read(Data(contentsOf: rodCover))
+    let cut = f.gcode.prefix(40_000)
+    let g = cut.prefix(through: cut.lastIndex(of: 0x0A)!)
+    return GX.write(header: f.header, preview: f.preview, gcode: Data(g))
+}()
+
+/// Commands that heat, move or start the printer.
+private let actingCommands: Set<String> = ["M23", "M24", "M26", "M104", "M140", "G1", "G28"]
+private func acting(_ log: [String]) -> [String] {
+    log.filter { actingCommands.contains(String($0.split(separator: " ").first ?? "")) }
+}
+
+private func startMock(heat: Double = 0.3, print: Double = 1.0) throws -> MockVoxel {
+    let m = MockVoxel()
+    m.timing = .init(heatSeconds: heat, printSeconds: print)
+    try m.start()
+    return m
+}
+
+// MARK: Protocol pieces
+
+@Test func crcMatchesZlib() {
+    #expect(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926)
+    #expect(CRC32.checksum(Data()) == 0)
+}
+
+@Test func blockLayoutMatchesVoxelApp() {
+    let b = VoxelProtocol.block(2, Data([1, 2, 3]))
+    #expect(b.count == 16 + 4096)
+    #expect(Array(b.prefix(16)) == [0x5A, 0x5A, 0xA5, 0xA5, 0, 0, 0, 2, 0, 0, 0, 3] + withUnsafeBytes(of: CRC32.checksum(Data([1, 2, 3])).bigEndian, Array.init))
+    #expect(b[16...18] == Data([1, 2, 3]))
+    #expect(b.suffix(4093).allSatisfy { $0 == 0 })
+}
+
+@Test func replyDetection() {
+    #expect(VoxelProtocol.isComplete("CMD M119 Received.\r\nok\r\n"))
+    #expect(!VoxelProtocol.isComplete("CMD M119 Received.\r\nLED: ok"))
+    #expect(VoxelProtocol.isSuccess("CMD M601 Received.\r\nControl Success.\r\nok\r\n"))
+    #expect(!VoxelProtocol.isSuccess("CMD M23 Received.\r\nError: file not found\r\nok"))
+}
+
+@Test func fileNamesAreSafe() {
+    #expect(VoxelProtocol.safeFileName("rod cover (2)") == "rod_cover__2_.gx")
+    #expect(VoxelProtocol.safeFileName("cube.gx") == "cube.gx")
+    #expect(VoxelProtocol.safeFileName("../../etc") == ".._.._etc.gx")
+}
+
+@Test func addressesAreValidated() {
+    #expect(VoxelClient.isIPv4("10.10.100.254"))
+    #expect(!VoxelClient.isIPv4("10.10.100"))
+    #expect(!VoxelClient.isIPv4("10.10.100.256"))
+    #expect(!VoxelClient.isIPv4("printer.local"))
+    #expect(throws: PrinterError.self) { try VoxelClient(host: "nope") }
+}
+
+@Test func parsesFlashforgeStyleStatus() {
+    let s = PrinterStatus.parse(
+        m119: "CMD M119 Received.\r\nEndstop: X-max:1 Y-max:0 Z-max:0\r\nMachineStatus: BUILDING_FROM_SD\r\nMoveMode: MOVING\r\nStatus: S:1 L:0 J:0 F:0\r\nLED: 1\r\nCurrentFile: cube.gx\r\nok",
+        m105: "CMD M105 Received.\r\nT0:208/210 T1:0/0 B:50/50\r\nok",
+        m27: "CMD M27 Received.\r\nSD printing byte 3456/12000\r\nLayer: 12/111\r\nok")
+    #expect(s.state == .printing)
+    #expect(s.nozzle == 208 && s.nozzleTarget == 210 && s.bed == 50 && s.bedTarget == 50)
+    #expect(s.layer == 12 && s.layerTotal == 111)
+    #expect(abs((s.progress ?? 0) - 0.288) < 0.001)
+    #expect(s.currentFile == "cube.gx")
+
+    let paused = PrinterStatus.parse(m119: "MachineStatus: BUILDING_FROM_SD\nMoveMode: PAUSED", m105: "", m27: "")
+    #expect(paused.state == .paused)
+    let odd = PrinterStatus.parse(m119: "something new", m105: "garbage", m27: "")
+    #expect(odd.state == .unknown("") && odd.nozzle == nil)
+}
+
+// MARK: Client against the mock
+
+@Test func statusOpensAndClosesSession() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    let s = try await c.status()
+    #expect(s.state == .ready)
+    #expect(s.nozzle == 23 && s.bed == 23)
+    #expect(mock.commands == ["M601 S1", "M119", "M105", "M27", "M602"])
+}
+
+@Test func uploadStoresIdenticalFile() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let gx = try Data(contentsOf: rodCover)
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    let seen = ProgressLog()
+    try await c.upload(name: "rod cover", gx: gx) { seen.add($0) }
+    #expect(mock.files["rod_cover.gx"] == gx)
+    #expect(seen.last == 1)
+    #expect(acting(mock.commands).isEmpty)          // uploading never heats or starts
+    #expect(mock.commands.first == "M601 S1" && mock.commands.contains("M29") && mock.commands.last == "M602")
+}
+
+@Test func uploadRefusesUnsafeFile() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    var f = try GX.read(Data(contentsOf: rodCover))
+    f.header.nozzleTemp = 280
+    let bad = GX.write(header: f.header, preview: f.preview, gcode: f.gcode)
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    await #expect(throws: PrinterError.self) { try await c.upload(name: "bad", gx: bad) { _ in } }
+    await #expect(throws: PrinterError.self) { try await c.upload(name: "stl", gx: Data("solid x".utf8)) { _ in } }
+    #expect(mock.commands.isEmpty)                   // nothing was even connected
+}
+
+@Test func uploadReportsBadBlock() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    mock.failNextBlock = true
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    await #expect(throws: PrinterError.uploadFailed(block: 0)) {
+        try await c.upload(name: "x", gx: Data(contentsOf: rodCover)) { _ in }
+    }
+    #expect(mock.files.isEmpty)
+}
+
+@Test func unreachablePrinterFailsQuickly() async throws {
+    let c = try VoxelClient(host: "127.0.0.1", port: 1)   // nothing listens on port 1
+    let t0 = Date()
+    await #expect(throws: PrinterError.self) { _ = try await c.status() }
+    #expect(Date().timeIntervalSince(t0) < 9)
+}
+
+@Test func mockRefusesCommandsWithoutControl() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let conn = try VoxelConnection(host: "127.0.0.1", port: mock.port)
+    #expect(throws: PrinterError.self) { try conn.command("M23 0:/user/x.gx") }
+}
+
+// MARK: Controller: the safety rules
+
+@MainActor
+private func onlineController(_ mock: MockVoxel) async -> PrinterController {
+    let p = PrinterController()
+    p.pollInterval = .milliseconds(100)
+    await p.connect(host: "127.0.0.1", port: mock.port)
+    return p
+}
+
+@MainActor
+private func waitUntil(_ what: String, _ p: PrinterController? = nil, timeout: Double = 10, _ cond: () -> Bool) async throws {
+    let t0 = Date()
+    while !cond() {
+        if Date().timeIntervalSince(t0) > timeout {
+            Issue.record("timed out waiting for \(what): \(String(describing: p?.link)) \(p?.message ?? "-") \(String(describing: p?.status?.state)) \(String(describing: p?.activity))")
+            return
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+}
+
+@MainActor
+@Test func requestingAPrintOnlyAsks() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    #expect(p.link == .online)
+    p.requestPrint(name: "rod_cover", gx: smallGX)
+    guard case .print(let r) = p.pending else { Issue.record("no confirmation asked: \(p.link) \(p.message ?? "-") \(String(describing: p.status?.state))"); return }
+    #expect(r.nozzleTemp == 215 && r.bedTemp == 50 && r.printSeconds == 8659)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(acting(mock.commands).isEmpty)
+    #expect(mock.files.isEmpty)
+    p.dismissPending()
+    #expect(p.pending == nil)
+    p.disconnect()
+}
+
+@MainActor
+@Test func unsafeFileIsNeverOffered() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    var f = try GX.read(Data(contentsOf: rodCover))
+    f.header.bedTemp = 120
+    p.requestPrint(name: "hot", gx: GX.write(header: f.header, preview: f.preview, gcode: f.gcode))
+    #expect(p.pending == nil)
+    #expect(p.message?.contains("safety check") == true)
+    p.disconnect()
+}
+
+@MainActor
+@Test func confirmedPrintRunsPauseResumeCancel() async throws {
+    let mock = try startMock(heat: 0.3, print: 30)
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+
+    p.requestPrint(name: "rod_cover", gx: smallGX)
+    guard case .print(let r) = p.pending else { Issue.record("no confirmation asked: \(p.link) \(p.message ?? "-") \(String(describing: p.status?.state))"); return }
+    p.confirmPrint(r, start: true)
+    try await waitUntil("printing", p) { p.status?.state == .printing }
+    #expect(mock.commands.contains("M23 0:/user/rod_cover.gx"))
+    #expect(p.status?.nozzleTarget == 215)
+
+    // Pause acts straight away.
+    await p.pause()
+    #expect(p.status?.state == .paused)
+
+    // Resume and cancel only ask until confirmed.
+    p.requestResume()
+    #expect(p.pending == .resume)
+    #expect(!mock.commands.contains("M24"))
+    await p.confirmResume()
+    #expect(mock.commands.contains("M24"))
+    #expect(p.status?.state == .printing)
+
+    p.requestCancel()
+    #expect(p.pending == .cancel)
+    #expect(!mock.commands.contains("M26"))
+    await p.confirmCancel()
+    #expect(mock.commands.contains("M26"))
+    #expect(p.status?.state == .ready)
+    p.disconnect()
+}
+
+@MainActor
+@Test func uploadOnlyDoesNotStart() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    p.requestPrint(name: "rod_cover", gx: smallGX)
+    guard case .print(let r) = p.pending else { Issue.record("no confirmation asked: \(p.link) \(p.message ?? "-") \(String(describing: p.status?.state))"); return }
+    p.confirmPrint(r, start: false)
+    try await waitUntil("upload", p) { mock.files["rod_cover.gx"] != nil && p.activity == .idle }
+    #expect(acting(mock.commands).isEmpty)
+    #expect(p.status?.state == .ready)
+    p.disconnect()
+}
+
+@MainActor
+@Test func busyPrinterIsNotOfferedAnotherPrint() async throws {
+    let mock = try startMock(heat: 0.1, print: 30)
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    p.requestPrint(name: "a", gx: smallGX)
+    guard case .print(let r) = p.pending else { Issue.record("no confirmation asked: \(p.link) \(p.message ?? "-") \(String(describing: p.status?.state))"); return }
+    p.confirmPrint(r, start: true)
+    try await waitUntil("printing", p) { p.status?.state == .printing }
+    p.requestPrint(name: "b", gx: smallGX)
+    #expect(p.pending == nil)
+    #expect(p.message?.contains("printing") == true)
+    p.disconnect()
+}
+
+@MainActor
+@Test func confirmationCannotBeForged() async throws {
+    let mock = try startMock()
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    // Nothing pending: these do nothing.
+    await p.confirmResume()
+    await p.confirmCancel()
+    p.requestPrint(name: "a", gx: smallGX)
+    guard case .print(let real) = p.pending else { Issue.record("no confirmation asked: \(p.link) \(p.message ?? "-")"); return }
+    p.dismissPending()
+    p.confirmPrint(real, start: true)               // was dismissed: ignored
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(acting(mock.commands).isEmpty && mock.files.isEmpty)
+    p.disconnect()
+}
+
+@MainActor
+@Test func lostPrinterIsReported() async throws {
+    let mock = try startMock()
+    let p = await onlineController(mock)
+    mock.stop()
+    try await waitUntil("lost", timeout: 8) { if case .lost = p.link { true } else { false } }
+    p.disconnect()
+}
+
+private final class ProgressLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double] = []
+    func add(_ v: Double) { lock.withLock { values.append(v) } }
+    var last: Double? { lock.withLock { values.last } }
+}
+
+@Test func finishEstimateUsesSlicerTimeThenRealRate() {
+    // Just started: the slicer's 60 min.
+    #expect(FinishEstimate.remaining(progress: 0, startProgress: 0, elapsed: 5, estimate: 3600) == 3595)
+    // Half done after 40 min with no estimate: 40 min more.
+    #expect(FinishEstimate.remaining(progress: 0.5, startProgress: 0, elapsed: 2400, estimate: nil) == 2400)
+    // Half done after 40 min, slicer said 60: the real rate wins by then.
+    #expect(FinishEstimate.remaining(progress: 0.5, startProgress: 0, elapsed: 2400, estimate: 3600) == 2400)
+    // Joined halfway, nothing measured yet: no guess.
+    #expect(FinishEstimate.remaining(progress: 0.5, startProgress: 0.5, elapsed: 10, estimate: nil) == nil)
+}
+
+@MainActor @Test func controllerReportsPrintEvents() async throws {
+    // Other tests share the main actor and can hold it for seconds, so the pretend print runs
+    // long until the start has been seen, then is made to finish.
+    let mock = MockVoxel()
+    mock.timing = .init(heatSeconds: 0.2, printSeconds: 600)
+    try mock.start()
+    defer { mock.stop() }
+    let pc = PrinterController()
+    var events = [PrinterController.Event]()
+    pc.onEvent = { events.append($0) }
+    pc.pollInterval = .milliseconds(150)
+    await pc.connect(host: "127.0.0.1", port: mock.port)
+    mock.startFromPrinterScreen(name: "cube.gx", gx: smallGX)
+    for _ in 0..<100 where events.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
+    #expect(events.first == .started(name: "cube.gx"))
+    #expect(pc.remainingSeconds == nil || pc.remainingSeconds! >= 0)
+    mock.timing = .init(heatSeconds: 0.2, printSeconds: 0.01)
+    for _ in 0..<100 where !events.contains(.finished(name: "cube.gx")) { try await Task.sleep(for: .milliseconds(200)) }
+    pc.disconnect()
+    #expect(events.contains(.finished(name: "cube.gx")))
+}

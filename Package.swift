@@ -2,18 +2,18 @@
 import PackageDescription
 
 let package = Package(
-    name: "JustPrint",
+    name: "LegacyGXSlicer",
     platforms: [.macOS(.v15)],
     products: [
-        .executable(name: "JustPrint", targets: ["JustPrint"]),
+        .executable(name: "LegacyGXSlicer", targets: ["LegacyGXSlicer"]),
     ],
     targets: [
         // Everything that does not need a window: file formats, geometry, printer protocol.
-        .target(name: "JustPrintCore"),
+        .target(name: "GXSlicerCore"),
         // The SwiftUI app.
-        .executableTarget(name: "JustPrint", dependencies: ["JustPrintCore"]),
+        .executableTarget(name: "LegacyGXSlicer", dependencies: ["GXSlicerCore"]),
         // Developer command-line tool for checking the slicing pipeline.
-        .executableTarget(name: "jptool", dependencies: ["JustPrintCore"]),
-        .testTarget(name: "JustPrintCoreTests", dependencies: ["JustPrintCore"], resources: [.copy("Fixtures")]),
+        .executableTarget(name: "gxtool", dependencies: ["GXSlicerCore"]),
+        .testTarget(name: "GXSlicerCoreTests", dependencies: ["GXSlicerCore"], resources: [.copy("Fixtures")]),
     ]
 )

@@ -1,19 +1,19 @@
 #!/bin/zsh
-# Builds build/JustPrint.app (release). Ad-hoc signed for running on this Mac; scripts/package.sh
+# Builds "build/Legacy GX Slicer.app" (release). Ad-hoc signed for running on this Mac; scripts/package.sh
 # signs it properly and makes the .dmg for other people.
 set -euo pipefail
 cd "${0:A:h}/.."
 source scripts/env.sh
 # A failed build must stop here, not package the previous binary.
-if ! swift build -c release --product JustPrint > build.log 2>&1; then
+if ! swift build -c release --product LegacyGXSlicer > build.log 2>&1; then
     grep -E "error" build.log | grep -v "search path" | sort -u | head -20
     echo "Build failed (full log: build.log)"; exit 1
 fi
-bin=$(swift build -c release --show-bin-path)/JustPrint
-app=build/JustPrint.app
+bin=$(swift build -c release --show-bin-path)/LegacyGXSlicer
+app="build/Legacy GX Slicer.app"
 rm -rf $app
 mkdir -p $app/Contents/MacOS $app/Contents/Resources
-cp $bin $app/Contents/MacOS/JustPrint
+cp $bin $app/Contents/MacOS/LegacyGXSlicer
 cp Resources/Info.plist $app/Contents/Info.plist
 cp Resources/AppIcon.icns $app/Contents/Resources/
 

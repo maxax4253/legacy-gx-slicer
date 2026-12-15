@@ -4,10 +4,10 @@
 <dict>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
-  <key>CFBundleName</key><string>JustPrint</string>
-  <key>CFBundleDisplayName</key><string>JustPrint</string>
-  <key>CFBundleIdentifier</key><string>app.justprint.JustPrint</string>
-  <key>CFBundleExecutable</key><string>JustPrint</string>
+  <key>CFBundleName</key><string>Legacy GX Slicer</string>
+  <key>CFBundleDisplayName</key><string>Legacy GX Slicer</string>
+  <key>CFBundleIdentifier</key><string>app.legacygxslicer.LegacyGXSlicer</string>
+  <key>CFBundleExecutable</key><string>LegacyGXSlicer</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -15,7 +15,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>NSLocalNetworkUsageDescription</key><string>JustPrint talks to your Voxel printer over your Wi-Fi network.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Legacy GX Slicer talks to your Voxel printer over your Wi-Fi network.</string>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

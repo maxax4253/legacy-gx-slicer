@@ -1,6 +1,6 @@
 # CuraEngine 5.14.1 (third-party)
 
-JustPrint slices with **CuraEngine** by UltiMaker, run as a separate program.
+Legacy GX Slicer slices with **CuraEngine** by UltiMaker, run as a separate program.
 
 - Licence: GNU Affero General Public License v3.0 (AGPL-3.0)
 - Source: https://github.com/Ultimaker/CuraEngine/tree/5.14.1
@@ -12,7 +12,7 @@ JustPrint slices with **CuraEngine** by UltiMaker, run as a separate program.
     libtbb / libtbbmalloc / libtbbmalloc_proxy (Apache-2.0), libcura-formulae-engine (LGPL-3.0)
   - `definitions/fdmprinter.def.json` and `fdmextruder.def.json` (Cura resources, LGPL-3.0)
   - `reference_cura_profiles/`: Cura's Flashforge Adventurer 3 definition and quality profiles,
-    kept only as a reference for JustPrint's own Voxel profile. Not shipped in the app.
+    kept only as a reference for Legacy GX Slicer's own Voxel profile. Not shipped in the app.
 
 Licence texts and notices for all of these, and for the libraries compiled into them, are in
 `licenses/` and ship inside the app and the disk image. Keep the source links working, or attach

@@ -1,7 +1,7 @@
 """Reference resolver for Cura setting formulas, using real Python eval().
 
 Writes the fully resolved settings for a set of overrides as JSON, so the Swift resolver
-(Sources/JustPrintCore/CuraSettings.swift) can be checked against it.
+(Sources/GXSlicerCore/CuraSettings.swift) can be checked against it.
 
 usage: python3 scripts/cura_settings_reference.py DEFINITIONS_DIR OVERRIDES.json OUT.json
 Overrides: {"key": value} or {"key": "=formula"}.
