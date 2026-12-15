@@ -35,6 +35,7 @@ extension AppState {
             await printer.connect(host: printerIP)
             if printer.isOnline {
                 if let name = printer.machine?.displayName { rememberedPrinterName = name }
+                checkForCamera()
                 return
             }
             isSearchingPrinters = true
@@ -136,6 +137,22 @@ extension AppState {
         useSimulatedPrinter ? nil : printer.host ?? (VoxelClient.isIPv4(printerIP) ? printerIP : nil)
     }
 
+    /// After connecting: is there a camera? Only reads (asks the usual camera ports for a picture,
+    /// never the printer's control port). Printers without one get no camera button.
+    func checkForCamera(force: Bool = false) {
+        if useSimulatedPrinter || cameraPort != 0 { cameraAvailability = .available; return }
+        if !force, cameraAvailability == .available || cameraAvailability == .checking { return }
+        guard let host = cameraHost else { return }
+        cameraAvailability = .checking
+        Task {
+            let port = await PrinterCamera.find(host: host)
+            guard cameraHost == host else { return }
+            if let port { foundCameraPort = port } else { cameraAvailability = .none }
+        }
+    }
+
+    var hasCamera: Bool { cameraAvailability != .none }
+
     func toggleCamera() {
         if showCamera { closeCamera() } else { openCamera(auto: false) }
     }
@@ -172,6 +189,7 @@ extension AppState {
                     foundCameraPort = port
                     startCamera()
                 } else {
+                    cameraAvailability = .none
                     let tried = PrinterCamera.usualPorts.map(String.init).joined(separator: ", ")
                     cameraState = .failed("No camera answered at \(host) (tried ports \(tried)). This printer may not have a network camera.")
                 }
@@ -237,8 +255,8 @@ extension AppState {
     func handle(_ event: PrinterController.Event) {
         switch event {
         case .started(let name):
-            if cameraAtPrintStart { openCamera(auto: true) }
-            if timelapseOn { beginTimelapse(name: name ?? "print") }
+            if cameraAtPrintStart && hasCamera { openCamera(auto: true) }
+            if timelapseOn && hasCamera { beginTimelapse(name: name ?? "print") }
         case .layer(let n, let total):
             // The first few layers are the ones to watch; then the auto-shown camera closes itself.
             if cameraAutoShown, n >= 4 { closeCamera() }

@@ -55,6 +55,16 @@ struct ConnectPanel: View {
                             Text("found on \(String(p))").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    if state.cameraAvailability == .none {
+                        HStack(spacing: 6) {
+                            Text("No camera found on this printer, so the camera button is hidden.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Check Again") { state.checkForCamera(force: true) }
+                        }
+                    } else if state.cameraAvailability == .checking {
+                        Text("Looking for a camera…").font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("Leave empty to find it automatically. Port 8899 is the printer's control port and is never used for the camera.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -292,11 +302,13 @@ struct StatusBar: View {
                     .help(printer.remainingSeconds.map { "About \(duration(Int($0))) left" } ?? "")
             }
             Spacer(minLength: 0)
-            Button { state.toggleCamera() } label: {
-                Image(systemName: state.showCamera ? "video.fill" : "video")
+            if state.hasCamera || state.showCamera {
+                Button { state.toggleCamera() } label: {
+                    Image(systemName: state.showCamera ? "video.fill" : "video")
+                }
+                .help(state.showCamera ? "Hide the camera" : "Show the printer's camera")
+                .disabled(!printer.isOnline && !state.showCamera)
             }
-            .help(state.showCamera ? "Hide the camera" : "Show the printer's camera")
-            .disabled(!printer.isOnline && !state.showCamera)
             pauseResumeButton
             cancelButton
         }

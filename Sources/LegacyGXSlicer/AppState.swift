@@ -97,7 +97,7 @@ final class AppState {
     var printerIP: String = UserDefaults.standard.string(forKey: "printerIP") ?? "10.10.100.254" {
         didSet {
             UserDefaults.standard.set(printerIP, forKey: "printerIP")
-            if oldValue != printerIP { foundCameraPort = nil }
+            if oldValue != printerIP { foundCameraPort = nil; cameraAvailability = .unknown }
         }
     }
     /// The printer to reconnect to at launch (by address, or by name if its address changed).
@@ -135,10 +135,19 @@ final class AppState {
     var cameraStream: MJPEGStream?
     /// 0 means Automatic: the usual camera ports are tried and the one that answers is used.
     var cameraPort: Int = UserDefaults.standard.object(forKey: "cameraPortSetting") as? Int ?? 0 {
-        didSet { UserDefaults.standard.set(cameraPort, forKey: "cameraPortSetting"); foundCameraPort = nil }
+        didSet {
+            UserDefaults.standard.set(cameraPort, forKey: "cameraPortSetting")
+            foundCameraPort = nil
+            cameraAvailability = cameraPort == 0 ? .unknown : .available
+        }
     }
     /// The port Automatic found on this printer.
-    var foundCameraPort: UInt16?
+    var foundCameraPort: UInt16? {
+        didSet { if foundCameraPort != nil { cameraAvailability = .available } }
+    }
+    /// Whether the connected printer has a camera on the network, checked quietly after connecting.
+    var cameraAvailability: CameraAvailability = .unknown
+    enum CameraAvailability { case unknown, checking, available, none }
     var isFindingCamera = false
     var cameraAtPrintStart: Bool = UserDefaults.standard.object(forKey: "cameraAtPrintStart") as? Bool ?? true {
         didSet { UserDefaults.standard.set(cameraAtPrintStart, forKey: "cameraAtPrintStart") }
@@ -560,7 +569,7 @@ extension AppState {
                     if let name = printer.machine?.displayName { rememberedPrinterName = name }
                 }
             }
-            if printer.isOnline { Notifier.requestPermission() }
+            if printer.isOnline { Notifier.requestPermission(); checkForCamera() }
         }
     }
 
