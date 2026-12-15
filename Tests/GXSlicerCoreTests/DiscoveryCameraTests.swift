@@ -120,3 +120,25 @@ import Testing
     let none = await PrinterCamera.find(host: "127.0.0.1", ports: [1], timeout: 1)
     #expect(none == nil)
 }
+
+@Test func busyPrinterIsRecognisedAndRecovers() async throws {
+    let mock = MockVoxel()
+    mock.controlHeldElsewhere = true
+    try mock.start()
+    defer { mock.stop() }
+    let c = await PrinterController()
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(await c.isBusy)
+    #expect(await !c.isOnline)
+    // Nothing but M601 was sent while busy: no M602 that could take control from someone else.
+    #expect(mock.commands == ["M601 S1"])
+    // Still listed by discovery, without a name.
+    let port = mock.port
+    #expect(await Task.detached { VoxelClient.identify(host: "127.0.0.1", port: port) }.value != nil)
+    // Releasing frees it and the app reconnects.
+    await c.releaseControl()
+    #expect(await c.isOnline)
+    #expect(await !c.isBusy)
+    #expect(await c.machine?.name == "Voxel (simulated)")
+    await c.disconnect()
+}

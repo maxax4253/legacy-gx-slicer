@@ -11,6 +11,8 @@ public enum PrinterError: Error, LocalizedError, Equatable {
     case unsafe(String)
     case notReady(String)
     case cancelled
+    /// M601 answered "Control failed": another program has the printer.
+    case busy
 
     public var errorDescription: String? {
         switch self {
@@ -23,6 +25,7 @@ public enum PrinterError: Error, LocalizedError, Equatable {
         case .unsafe(let why): "Not sent: \(why)"
         case .notReady(let why): why
         case .cancelled: "Cancelled."
+        case .busy: "Another program has control of the printer (FlashPrint, a phone app, or another copy of Legacy GX Slicer). This app keeps trying and reconnects as soon as it's free."
         }
     }
 }
@@ -119,6 +122,9 @@ final class VoxelConnection {
             reply.append(part)
         }
         let out = String(decoding: reply, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("M601"), out.range(of: "Control failed", options: .caseInsensitive) != nil {
+            throw PrinterError.busy
+        }
         guard VoxelProtocol.isSuccess(out) else {
             throw PrinterError.refused(command: String(text.split(separator: " ").first ?? ""), reply: out)
         }
@@ -163,11 +169,34 @@ public final class VoxelClient: Sendable {
 
     /// Asks whatever answers on `host:port` what it is, with short timeouts, for discovery.
     /// Read-only (M601 S1, M115, M602). nil if it isn't a printer.
+    /// A printer that another program has control of still counts (with no name).
     public static func identify(host: String, port: UInt16 = VoxelProtocol.port, timeout: TimeInterval = 2) -> MachineInfo? {
-        guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: timeout),
-              let hello = try? c.command("M601 S1"), hello.contains("ok") || hello.contains("Control") else { return nil }
+        guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: timeout) else { return nil }
+        do {
+            try c.command("M601 S1")
+        } catch PrinterError.busy {
+            return MachineInfo(type: nil, name: nil, firmware: nil, raw: "busy")
+        } catch {
+            _ = try? c.command("M602")   // in case it took control but answered late
+            return nil
+        }
         defer { _ = try? c.command("M602") }
         return (try? c.command("M115")).flatMap(MachineInfo.parse)
+    }
+
+    /// Sends only M602 ("release control") on a new connection, for a printer stuck saying
+    /// "Control failed" after a program quit without letting go. Doesn't move or heat anything.
+    /// If another program really is using the printer, it may lose control.
+    public func releaseControl() async throws {
+        let host = host, port = port
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            queue.async {
+                cont.resume(with: Result {
+                    let c = try VoxelConnection(host: host, port: port, ioTimeout: 5)
+                    _ = try? c.command("M602")
+                })
+            }
+        }
     }
 
     /// Pause stops the print where it is, so it doesn't need a confirmation.
@@ -225,7 +254,14 @@ public final class VoxelClient: Sendable {
             queue.async {
                 cont.resume(with: Result {
                     let c = try VoxelConnection(host: host, port: port)
-                    try c.command("M601 S1")
+                    do {
+                        try c.command("M601 S1")
+                    } catch PrinterError.busy {
+                        throw PrinterError.busy          // someone else's control: leave it alone
+                    } catch {
+                        _ = try? c.command("M602")       // a late answer may still have given us control
+                        throw error
+                    }
                     defer { _ = try? c.command("M602") }
                     return try body(c)
                 })

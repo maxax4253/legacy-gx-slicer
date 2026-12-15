@@ -86,6 +86,10 @@ extension AppState {
                     found[i].name = printer.machine?.displayName
                     found[i].type = printer.machine?.type
                 }
+                // A printer busy with another program can't say its name; use the saved one.
+                for i in found.indices where found[i].name == nil && found[i].host == printerIP {
+                    found[i].name = rememberedPrinterName
+                }
                 foundPrinters = found
             }
         }

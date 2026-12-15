@@ -66,6 +66,8 @@ public final class PrinterController {
     public private(set) var host: String?
     /// The printer's type and name (M115), read once when connecting.
     public private(set) var machine: MachineInfo?
+    /// The printer answered "Control failed": another program has it. Retried every few seconds.
+    public private(set) var isBusy = false
     public private(set) var port: UInt16 = VoxelProtocol.port
     /// Shown to the user; the latest error or result.
     public var message: String?
@@ -123,9 +125,21 @@ public final class PrinterController {
             guard client === c else { return }
             startPolling()
         } catch {
-            if case .badAddress = error as? PrinterError { client = nil; link = .off } else { link = .lost(error.localizedDescription) }
             message = error.localizedDescription
+            if case .badAddress = error as? PrinterError { client = nil; link = .off; return }
+            link = .lost(error.localizedDescription)
+            isBusy = error as? PrinterError == .busy
+            // Keep trying: a printer that's busy, rebooting or briefly off Wi-Fi comes back by itself.
+            startPolling()
         }
+    }
+
+    /// For a printer stuck on "Control failed" after a program quit without letting go: sends
+    /// M602 (release control) and tries again. Doesn't move or heat anything.
+    public func releaseControl() async {
+        guard let c = client else { return }
+        try? await c.releaseControl()
+        await refresh()
     }
 
     public func disconnect() {
@@ -135,6 +149,7 @@ public final class PrinterController {
         uploadTask = nil
         client = nil
         link = .off
+        isBusy = false
         machine = nil
         status = nil
         activity = .idle
@@ -162,10 +177,22 @@ public final class PrinterController {
             guard client === c else { return }
             update(s)
             failures = 0
-            if link != .online { link = .online; message = nil }
+            isBusy = false
+            if link != .online {
+                link = .online
+                message = nil
+                if machine == nil { machine = try? await c.machineInfo() }
+            }
         } catch {
             guard client === c else { return }
             failures += 1
+            if error as? PrinterError == .busy {
+                // Definite answer, not a dropped packet: say so straight away.
+                isBusy = true
+                message = error.localizedDescription
+                if link != .online || failures >= 3 { link = .lost(error.localizedDescription) }
+                return
+            }
             if failures >= 3, link == .online {
                 link = .lost(error.localizedDescription)
                 if status?.state.isActive == true { onEvent?(.lostDuringPrint) }

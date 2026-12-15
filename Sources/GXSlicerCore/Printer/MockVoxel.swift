@@ -22,6 +22,12 @@ public final class MockVoxel: @unchecked Sendable {
     public private(set) var port: UInt16 = 0
     /// The name it gives in reply to M115. Set before `start()`.
     public var machineName = "Voxel (simulated)"
+    /// Pretend another program has control: M601 answers "Control failed." until an M602 arrives.
+    public var controlHeldElsewhere: Bool {
+        get { lock.withLock { _held } }
+        set { lock.withLock { _held = newValue } }
+    }
+    private var _held = false
     public var timing: Timing {
         get { lock.withLock { _timing } }
         set { lock.withLock { _timing = newValue } }
@@ -163,12 +169,19 @@ public final class MockVoxel: @unchecked Sendable {
             lock.withLock { log.append(cmd) }
             let code = String(cmd.split(separator: " ").first ?? "")
 
+            if code == "M602" && !inSession {
+                // Releasing from a fresh connection frees control held by someone else.
+                lock.withLock { _held = false }
+                reply("CMD M602 Received.\nControl Release.\nok\n")
+                return
+            }
             if code != "M601" && !inSession {
                 reply("CMD \(code) Received.\nError: no control, send M601 first\nok\n")
                 continue
             }
             switch code {
             case "M601":
+                if lock.withLock({ _held }) { reply("CMD M601 Received.\nControl failed.\nok\n"); continue }
                 inSession = true
                 reply("CMD M601 Received.\nControl Success.\nok\n")
             case "M602":

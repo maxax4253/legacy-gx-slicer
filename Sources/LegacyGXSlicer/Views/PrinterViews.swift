@@ -18,9 +18,18 @@ struct ConnectPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             PrinterList()
 
-            if let m = printer.message, printer.link != .online {
+            if let m = printer.message, printer.link != .online || printer.isBusy {
                 Text(m).font(.caption).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if printer.isBusy {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Close FlashPrint or the printer's phone app if one is open. If nothing else is using the printer (for example after this app was force-quit), release its control. That doesn't move, heat or stop anything.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Release Control") { Task { await printer.releaseControl() } }
+                        .help("Sends M602 (release control) to the printer, then reconnects")
+                }
             }
 
             if !state.useSimulatedPrinter {
