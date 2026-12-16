@@ -59,9 +59,13 @@ It's called **Legacy GX Slicer** because that's exactly what it is: modern softw
   stick out of the build volume
 - Move, rotate and scale with typed values or by dragging, with full undo
 - **Lay flat**: drop a model onto its biggest flat face, or click any face to put it down
+- **Cut** a model level at any height into two solid parts
+- **Repair** holes, flipped faces and other common STL faults
 
 **Slicing**
 - Quality presets, PLA or PETG, infill pattern and density, walls, skirt, brim or raft
+- **Filament profiles**: save your own temperatures, fan and speed for each brand
+- **Settings per model**: its own infill, pattern, walls and supports
 - **Supports**, normal or tree. Overhangs show up in red, and the app suggests supports when they need it
 - Writes real `.gx` files, preview picture included, matched against FlashPrint's output
 - **Layer-by-layer preview**, coloured by line type, with print time, filament use and finish time
@@ -70,7 +74,9 @@ It's called **Legacy GX Slicer** because that's exactly what it is: modern softw
 - **Finds your printer on Wi-Fi automatically**, no need to type an IP (though you still can)
 - Send, start, pause, resume and cancel, with live temperatures and progress
 - **Camera view**, snapshots, and an automatic **timelapse** video of every print
-- Mac notifications when a print finishes, and a menu-bar icon showing progress
+- **Print history**: every print with its settings, and **Print Again** for the latest 30
+- **Files on the printer**: list them and reprint one without sending it again
+- Mac notifications when a print finishes, and a menu-bar icon showing progress and the camera
 - A built-in **simulated printer**, so you can try everything without one
 
 ## Safety first

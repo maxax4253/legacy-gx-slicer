@@ -231,6 +231,17 @@ public final class MockVoxel: @unchecked Sendable {
                 guard readLine() == "~M29" else { reply("Error: expected M29\nok\n"); return }
                 lock.withLock { log.append("M29"); stored[name] = file }
                 reply("CMD M29 Received.\nDone saving file.\nok\n")
+            case "M661":
+                // The file list, in the Flashforge layout: "D", a count, then "::" entries.
+                let names = lock.withLock { stored.keys.sorted() }
+                var d = Data("CMD M661 Received.\r\nok\r\n".utf8)
+                func be(_ n: Int) -> [UInt8] { [UInt8(n >> 24 & 255), UInt8(n >> 16 & 255), UInt8(n >> 8 & 255), UInt8(n & 255)] }
+                d.append(contentsOf: [0x44, 0xA3, 0xA3] + be(names.count))
+                for n in names {
+                    let path = Array("/data/\(n)".utf8)
+                    d.append(contentsOf: [0x3A, 0x3A, 0xA3, 0xA3] + be(path.count) + path)
+                }
+                _ = d.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!, $0.count, 0) }
             case "M23":
                 let name = cmd.replacingOccurrences(of: "M23 0:/user/", with: "")
                 let result = lock.withLock { () -> String in

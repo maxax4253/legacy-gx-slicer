@@ -34,6 +34,7 @@ struct ToolPanel: View {
             case .move: MovePanel()
             case .rotate: RotatePanel()
             case .scale: ScalePanel()
+            case .cut: CutPanel()
             case .settings: PrintSettingsPanel()
             case .supports: SupportsPanel()
             case .connect: ConnectPanel()

@@ -49,6 +49,8 @@ struct LegacyGXSlicerApp: App {
                 Button("Print…") { state.printCurrentSlice() }
                     .keyboardShortcut("p")
                     .disabled(state.currentSlice == nil)
+                Button("Print History…") { state.showHistory = true }
+                    .keyboardShortcut("y")
                 Button("Print .gx File…") { state.choosePrintFile() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Divider()
@@ -85,6 +87,8 @@ struct LegacyGXSlicerApp: App {
                 }
                 .disabled(state.model == nil)
                 Divider()
+                Button("Cut…") { state.select(.cut); state.panelOpen = true }
+                    .disabled(state.model == nil)
                 Button("Repair Mesh") { state.repairModel() }
                     .keyboardShortcut("r", modifiers: [.command, .option])
                     .disabled(state.model == nil)

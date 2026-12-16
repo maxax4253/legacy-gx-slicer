@@ -6,6 +6,8 @@ public struct SettingDefinition: Sendable {
     public let type: String
     public let defaultValue: PyValue
     public let formula: PyExpression?
+    /// Whether CuraEngine accepts it for one model on its own.
+    public var perMesh = true
 }
 
 /// The settings tree from CuraEngine's definition files, flattened by key.
@@ -37,7 +39,8 @@ public struct CuraDefinitions: Sendable {
                 // A literal "value" (not a formula) acts as the default.
                 var def = pyValue(node["default_value"])
                 if node["value"] != nil, !(node["value"] is String) { def = pyValue(node["value"]) }
-                out[key] = SettingDefinition(key: key, type: type, defaultValue: def, formula: formula)
+                out[key] = SettingDefinition(key: key, type: type, defaultValue: def, formula: formula,
+                                             perMesh: node["settable_per_mesh"] as? Bool ?? true)
             }
             if let children = node["children"] as? [String: Any] {
                 try flatten(children, into: &out)

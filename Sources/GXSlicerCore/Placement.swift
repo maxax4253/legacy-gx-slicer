@@ -60,6 +60,8 @@ public struct PlacedModel: Sendable {
     public let base: Mesh
     /// Supports for this model only: nil follows the bed-wide setting.
     public var supportsOverride: Bool?
+    /// Infill and walls for this model only.
+    public var overrides = ModelOverrides()
     public private(set) var transform = ModelTransform()
     /// Bounds of the rotated and scaled mesh before translation. Moving is cheap; rotating
     /// or scaling re-measures every vertex once.

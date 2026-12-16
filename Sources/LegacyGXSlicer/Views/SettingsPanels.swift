@@ -19,14 +19,7 @@ struct PrintSettingsPanel: View {
             }
 
             Section("Material") {
-                Picker("Material", selection: Binding(
-                    get: { state.settings.material },
-                    set: { state.settings.material = $0; state.settings.nozzleTemp = nil; state.settings.bedTemp = nil })
-                ) {
-                    ForEach(PrintSettings.Material.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                MaterialChooser()
                 TempRow(label: "Nozzle", value: Binding(
                     get: { state.settings.effectiveNozzleTemp },
                     set: { state.settings.nozzleTemp = $0 }), range: 170...Voxel.maxNozzleTemp)
@@ -58,7 +51,21 @@ struct PrintSettingsPanel: View {
                 .labelsHidden()
             }
 
-            Button("Reset to Defaults") { state.settings = PrintSettings() }
+            if let m = state.model, state.models.count > 1 {
+                Section("Only for \(m.name)") {
+                    ModelSettingsSection(model: m)
+                    Text("Other models use the settings above. Pick a model on the bed to give it its own.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Button("Reset to Defaults") {
+                let profile = state.settings.profile
+                state.settings = PrintSettings()
+                state.settings.use(profile.flatMap { p in state.materialProfiles.first { $0.id == p.id } })
+                if state.settings.profile == nil { state.settings.material = .pla }
+            }
                 .controlSize(.small)
         }
         .controlSize(.small)

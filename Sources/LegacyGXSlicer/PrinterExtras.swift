@@ -24,6 +24,7 @@ extension AppState {
     /// Called once at launch.
     func watchPrinter() {
         printer.onEvent = { [weak self] e in self?.handle(e) }
+        printer.onStarted = { [weak self] name, gx, seconds in self?.recordPrintStarted(name: name, gx: gx, seconds: seconds) }
         // The print this app started, so reopening mid-print shows its name, time and finish estimate.
         if let data = UserDefaults.standard.data(forKey: "runningPrint") {
             printer.savedJob = try? JSONDecoder().decode(SavedJob.self, from: data)
@@ -287,9 +288,11 @@ extension AppState {
             _ = total
         case .finished(let name):
             Notifier.post(title: "Print finished", body: "\(name ?? "Your print") is done. Let the bed cool before removing it.")
+            recordPrintEnded(.finished)
             finishTimelapse()
         case .cancelled(let name):
             Notifier.post(title: "Print cancelled", body: "\(name ?? "The print") was cancelled.")
+            recordPrintEnded(.cancelled)
             finishTimelapse()
         case .paused:
             Notifier.post(title: "Print paused", body: "The printer is paused. Resume it from Legacy GX Slicer or the printer.")

@@ -31,12 +31,15 @@ public final class PrinterController {
 
     public enum Confirmation: Equatable, Identifiable {
         case print(PrintRequest)
+        /// Print a file already stored on the printer.
+        case startStored(String)
         case resume
         case cancel
 
         public var id: String {
             switch self {
             case .print(let r): "print-\(r.id)"
+            case .startStored(let n): "stored-\(n)"
             case .resume: "resume"
             case .cancel: "cancel"
             }
@@ -84,6 +87,9 @@ public final class PrinterController {
 
     /// Called on the main actor for each event.
     public var onEvent: (@MainActor (Event) -> Void)?
+    /// Called once a print this app started is under way: its name, the file sent (nil for a
+    /// file already on the printer) and the slicer's time estimate.
+    public var onStarted: (@MainActor (_ name: String, _ gx: Data?, _ seconds: Int?) -> Void)?
 
     /// The running print's clock, for the finish-time estimate.
     private struct JobClock {
@@ -390,6 +396,46 @@ public final class PrinterController {
         }
     }
 
+    /// Asks the user to confirm printing a file that's already stored on the printer.
+    public func requestStartStored(name: String) {
+        guard isOnline else { message = "Connect to the printer first."; return }
+        if let s = status, s.state != .ready, s.state != .completed {
+            message = "The printer is \(s.state.title.lowercased()). Wait until it's ready."
+            return
+        }
+        pending = .startStored(name)
+    }
+
+    /// The files stored on the printer. Read-only.
+    public func storedFiles() async throws -> [String] {
+        guard isOnline, let c = client else { throw PrinterError.notReady("Connect to the printer first.") }
+        return try await c.storedFiles()
+    }
+
+    /// The user said yes to printing a stored file: checks the printer is still free, then starts it.
+    public func confirmStartStored(_ name: String) async {
+        guard pending == .startStored(name), let c = client else { return }
+        pending = nil
+        activity = .sending("Starting…")
+        defer { activity = .idle }
+        do {
+            let s = try await c.status()
+            update(s)
+            guard s.state == .ready || s.state == .completed else {
+                message = "Not started: the printer is \(s.state.title.lowercased())."
+                return
+            }
+            lastFileName = name
+            startedEstimate = nil
+            try await c.start(name: name)
+            await refresh()
+            message = nil
+            onStarted?(name, nil, nil)
+        } catch {
+            message = "Couldn't start \(name). \(error.localizedDescription)"
+        }
+    }
+
     public func requestResume() {
         guard isOnline, status?.state == .paused else { return }
         pending = .resume
@@ -449,6 +495,7 @@ public final class PrinterController {
                 try await c.start(name: request.name)
                 await self.refresh()
                 self.message = nil
+                self.onStarted?(request.name, request.gx, request.printSeconds)
             } catch PrinterError.cancelled {
                 self.message = "Upload stopped. Nothing was started."
             } catch is CancellationError {

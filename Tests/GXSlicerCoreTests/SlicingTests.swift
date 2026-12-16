@@ -325,3 +325,25 @@ func supportsOnlyUnderTheModelThatHasThem() async throws {
     let walls = t.layers.flatMap { $0.segments.filter { $0.kind == .outerWall } }
     #expect(walls.contains { $0.from.x < -20 } && walls.contains { $0.from.x > 20 })
 }
+
+@Test(.enabled(if: engineInstalled))
+func infillOfItsOwnForOneModel() async throws {
+    let cube = try STL.read(url: projectRoot.appendingPathComponent("samples/cube_20mm.stl"))
+    var left = PlacedModel(mesh: cube)
+    left.moveFootprint(toX: -35, y: 0)
+    left.overrides.infillPercent = 0           // hollow
+    var right = PlacedModel(mesh: cube)
+    right.moveFootprint(toX: 35, y: 0)          // follows the bed: 40 %
+    right.overrides.walls = 4
+    var s = PrintSettings(); s.infillPercent = 40
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent("jp-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: work) }
+    let out = try await SlicePipeline(engineFolder: engineFolder).slice([left, right], settings: s, workFolder: work)
+    #expect(out.check.ok)
+    let t = try Toolpath.parse(gx: out.gx)
+    let infill = t.layers.flatMap { $0.segments.filter { $0.kind == .infill } }
+    #expect(!infill.isEmpty)
+    #expect(infill.allSatisfy { $0.from.x > 0 && $0.to.x > 0 }, "infill found in the hollow left-hand cube")
+    let inner = t.layers[t.layers.count / 2].segments.filter { $0.kind == .innerWall }
+    #expect(inner.contains { $0.from.x > 0 } && inner.contains { $0.from.x < 0 })
+}

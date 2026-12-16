@@ -187,3 +187,41 @@ public enum CRC32 {
         return c ^ 0xFFFF_FFFF
     }
 }
+
+// MARK: - Stored files
+
+extension VoxelProtocol {
+    /// The file names in an M661 reply (the printer's stored files). Flashforge printers send
+    /// "D", two 0xA3 bytes and a 4-byte count, then for each file "::", two 0xA3 bytes, a 4-byte
+    /// length and the path (such as /data/cube.gx). Anything that doesn't fit that layout is
+    /// searched for names ending in .gx, .g or .gcode instead.
+    public static func parseFileList(_ data: Data) -> [String] {
+        let b = [UInt8](data)
+        var names = [String]()
+        var i = 0
+        func be(_ at: Int) -> Int? {
+            guard at + 4 <= b.count else { return nil }
+            return b[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+        }
+        while i + 8 <= b.count {
+            if b[i] == 0x3A, b[i + 1] == 0x3A, b[i + 2] == 0xA3, b[i + 3] == 0xA3, let n = be(i + 4),
+               n > 0, n < 1024, i + 8 + n <= b.count {
+                let path = String(decoding: b[(i + 8)..<(i + 8 + n)], as: UTF8.self)
+                names.append(path)
+                i += 8 + n
+            } else {
+                i += 1
+            }
+        }
+        if names.isEmpty {
+            let text = String(decoding: b.map { $0 < 0x20 || $0 >= 0x7F ? 0x0A : $0 }, as: UTF8.self)
+            names = text.matches(of: /[^\n:]+?\.(?:gx|gcode|g)(?![A-Za-z0-9])/.ignoresCase()).map { String($0.output) }
+        }
+        var seen = Set<String>()
+        return names.compactMap { path -> String? in
+            let name = path.split(separator: "/").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+            guard !name.isEmpty, !name.hasPrefix("CMD "), seen.insert(name).inserted else { return nil }
+            return name
+        }
+    }
+}

@@ -127,6 +127,32 @@ final class VoxelConnection {
         }
     }
 
+    /// Sends one command and collects everything the printer sends back until it goes quiet,
+    /// for replies (like the file list) that carry more after their "ok".
+    func commandCollectingAll(_ text: String, quiet: TimeInterval = 1.5) throws -> Data {
+        try send(VoxelProtocol.command(text))
+        var reply = Data()
+        setTimeout(15)
+        while !VoxelProtocol.isComplete(String(decoding: reply, as: UTF8.self)) {
+            let part = try receiveSome()
+            if part.isEmpty { return reply }
+            reply.append(part)
+        }
+        setTimeout(quiet)
+        defer { setTimeout(15) }
+        while true {
+            guard let part = try? receiveSome(), !part.isEmpty else { break }
+            reply.append(part)
+        }
+        // Only the text part before the "ok" says whether it worked; binary data follows it.
+        let text = VoxelProtocol.lf(String(decoding: reply.prefix(300), as: UTF8.self))
+        let head = text.components(separatedBy: "\nok\n").first ?? text
+        guard head.range(of: "error|failed", options: [.regularExpression, .caseInsensitive]) == nil else {
+            throw PrinterError.refused(command: text, reply: String(decoding: reply.prefix(120), as: UTF8.self))
+        }
+        return reply
+    }
+
     /// Sends one command and waits for its "ok", as voxel_app.py does.
     @discardableResult
     func command(_ text: String) throws -> String {
@@ -234,6 +260,12 @@ public final class VoxelClient: Sendable {
         }
         defer { c.releaseControl() }
         return (try? c.command("M115")).flatMap(MachineInfo.parse)
+    }
+
+    /// The files stored on the printer (M661). Doesn't change anything on the printer.
+    public func storedFiles() async throws -> [String] {
+        let data = try await session { c in try c.commandCollectingAll("M661") }
+        return VoxelProtocol.parseFileList(data)
     }
 
     /// Pause stops the print where it is, so it doesn't need a confirmation.

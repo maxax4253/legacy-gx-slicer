@@ -15,7 +15,7 @@ struct LoadedModel: Identifiable {
 }
 
 enum Tool: String, CaseIterable, Identifiable {
-    case view, move, rotate, scale, supports, settings, connect
+    case view, move, rotate, scale, cut, supports, settings, connect
     var id: String { rawValue }
 
     var title: String {
@@ -24,6 +24,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .move: "Move"
         case .rotate: "Rotate"
         case .scale: "Scale"
+        case .cut: "Cut"
         case .supports: "Supports"
         case .settings: "Print Settings"
         case .connect: "Connect"
@@ -36,6 +37,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .move: "arrow.up.and.down.and.arrow.left.and.right"
         case .rotate: "arrow.triangle.2.circlepath"
         case .scale: "arrow.up.left.and.arrow.down.right"
+        case .cut: "scissors"
         case .supports: "building.columns"
         case .settings: "slider.horizontal.3"
         case .connect: "wifi"
@@ -45,11 +47,11 @@ enum Tool: String, CaseIterable, Identifiable {
     /// Which build stage brings the tool to life. Shown as a hint until then.
     var arrivesInStage: Int? {
         switch self {
-        case .view, .move, .rotate, .scale, .settings, .supports, .connect: nil
+        case .view, .move, .rotate, .scale, .cut, .settings, .supports, .connect: nil
         }
     }
 
-    var needsModel: Bool { self == .move || self == .rotate || self == .scale }
+    var needsModel: Bool { self == .move || self == .rotate || self == .scale || self == .cut }
 }
 
 @MainActor
@@ -94,6 +96,22 @@ final class AppState {
     var settings: PrintSettings = AppState.loadSettings() {
         didSet { AppState.saveSettings(settings) }
     }
+    /// The user's saved filament profiles.
+    var materialProfiles: [MaterialProfile] = AppState.loadProfiles() {
+        didSet { AppState.saveProfiles(materialProfiles) }
+    }
+    /// Cut tool: the height above the bed to cut the selected model at, and whether to stand the
+    /// top part upside down (it otherwise sits on its flat cut face).
+    var cutHeight: Float = 10
+    var cutFlipTop = false
+    var isCutting = false
+    /// Finished and cancelled prints, newest first.
+    var history: [HistoryEntry] = PrintHistory.load()
+    var showHistory = false
+    /// Files stored on the printer, once listed.
+    var printerFiles: [String]?
+    var isListingPrinterFiles = false
+    var printerFilesError: String?
     var slice: SliceState = .idle
 
     /// The printer connection. All starting, resuming and cancelling goes through it.
@@ -225,7 +243,7 @@ final class AppState {
 
     /// Puts new models on the bed: a multi-object file keeps its own layout if that fits on an empty
     /// bed; otherwise each goes in the nearest free spot. Says so if something didn't fit.
-    private func place(_ new: [LoadedModel], keepingLayoutFrom parts: [ModelPart]) {
+    func place(_ new: [LoadedModel], keepingLayoutFrom parts: [ModelPart]) {
         guard !new.isEmpty else { return }
         var new = new
         var noRoom = false
@@ -470,6 +488,7 @@ final class AppState {
     // MARK: Tools
 
     func select(_ t: Tool) {
+        if t == .cut { prepareCut() }
         if tool == t {
             panelOpen.toggle()
         } else {
@@ -487,6 +506,7 @@ struct SliceOutcome {
     let output: SlicePipeline.Output
     let placement: [UUID: ModelTransform]
     let supportChoices: [UUID: Bool]
+    var modelOverrides: [UUID: ModelOverrides] = [:]
     let settings: PrintSettings
     let modelName: String
 }
@@ -504,7 +524,8 @@ extension AppState {
     /// The finished slice, if it still matches the model and settings on screen.
     var currentSlice: SliceOutcome? {
         guard case .done(let o) = slice, !models.isEmpty, o.settings == settings,
-              o.placement == currentPlacement, o.supportChoices == currentSupportChoices else { return nil }
+              o.placement == currentPlacement, o.supportChoices == currentSupportChoices,
+              o.modelOverrides == currentModelOverrides else { return nil }
         return o
     }
 
@@ -563,6 +584,7 @@ extension AppState {
         let placed = models.map(\.placed)
         let placement = currentPlacement
         let supportChoices = currentSupportChoices
+        let modelOverrides = currentModelOverrides
         let name = plateName
         previewOn = false
         slice = .slicing(progress: 0)
@@ -580,7 +602,7 @@ extension AppState {
                 }
                 guard !Task.isCancelled else { return }
                 self.slice = .done(SliceOutcome(output: output, placement: placement, supportChoices: supportChoices,
-                                                settings: settings, modelName: name))
+                                                modelOverrides: modelOverrides, settings: settings, modelName: name))
                 // Show what will print: layers, supports, raft and all.
                 if !self.isPreviewing { self.togglePreview() }
             } catch is CancellationError {

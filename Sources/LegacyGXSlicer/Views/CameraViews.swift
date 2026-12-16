@@ -38,11 +38,14 @@ struct CameraCard: View {
                     }
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.85))
+                    .frame(maxWidth: 280)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(10)
                     .background(state.cameraImage == nil ? .clear : .black.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                 }
             }
             .frame(width: 320, height: 240)
+            .clipped()
             HStack(spacing: 10) {
                 Button { state.saveSnapshot() } label: { Label("Snapshot", systemImage: "camera") }
                     .help("Save this picture to Pictures › Legacy GX Slicer")
@@ -94,6 +97,9 @@ struct PrinterMenuBarContent: View {
                 }
                 .font(.caption.monospacedDigit())
             }
+            if state.hasCamera && state.cameraAddressHost != nil {
+                MenuBarCamera()
+            }
             HStack(spacing: 12) {
                 Label(temp(s?.nozzle, s?.nozzleTarget), systemImage: "flame")
                 Label(temp(s?.bed, s?.bedTarget), systemImage: "square.fill")
@@ -104,7 +110,6 @@ struct PrinterMenuBarContent: View {
                 if s?.state == .printing || s?.state == .heating {
                     Button("Pause") { Task { await p.pause() } }
                 }
-                Button("Show Camera") { show(); state.openCamera(auto: false) }
                 Spacer()
                 Button("Open Legacy GX Slicer") { show() }
             }

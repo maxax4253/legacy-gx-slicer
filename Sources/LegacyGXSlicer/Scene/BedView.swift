@@ -35,6 +35,7 @@ struct BedView: View {
                 cam.look(at: state.camera.target, from: state.camera.position, relativeTo: nil)
             }
             updateModel(in: root, colors: colors)
+            updateCutPlane(in: root)
             let previewing = state.isPreviewing
             root.findEntity(named: "modelHolder")?.isEnabled = !previewing
             state.previewScene.root.isEnabled = previewing
@@ -45,6 +46,28 @@ struct BedView: View {
         }
         .background(Color(nsColor: colors.background))
         .overlay { SceneInput(state: state) }
+    }
+
+    /// The cut tool's see-through plane, level at the cut height across the selected model.
+    private func updateCutPlane(in root: Entity) {
+        let existing = root.findEntity(named: "cutPlane") as? ModelEntity
+        guard let plane = state.cutPlane else {
+            existing?.isEnabled = false
+            return
+        }
+        let entity: ModelEntity
+        if let existing {
+            entity = existing
+        } else {
+            var m = UnlitMaterial(color: NSColor(Theme.accent))
+            m.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+            entity = ModelEntity(mesh: .generateBox(width: 1, height: 1, depth: 1), materials: [m])
+            entity.name = "cutPlane"
+            root.addChild(entity)
+        }
+        entity.isEnabled = true
+        entity.position = BedScene.scenePoint(plane.centre)
+        entity.scale = [plane.size.x, 0.3, plane.size.y]
     }
 
     private func updateModel(in root: Entity, colors: Theme.SceneColors) {

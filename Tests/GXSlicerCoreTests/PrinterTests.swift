@@ -397,3 +397,51 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(!open)
     #expect(!mock.controlHeldElsewhere)
 }
+
+// MARK: Files stored on the printer
+
+@Test func fileListIsReadFromFlashforgeLayout() {
+    func be(_ n: Int) -> [UInt8] { [UInt8(n >> 24 & 255), UInt8(n >> 16 & 255), UInt8(n >> 8 & 255), UInt8(n & 255)] }
+    var d = Data("CMD M661 Received.\r\nok\r\n".utf8)
+    d.append(contentsOf: [0x44, 0xA3, 0xA3] + be(2))
+    for n in ["/data/cube 20mm.gx", "/data/rod_cover.gx"] {
+        let b = Array(n.utf8)
+        d.append(contentsOf: [0x3A, 0x3A, 0xA3, 0xA3] + be(b.count) + b)
+    }
+    #expect(VoxelProtocol.parseFileList(d) == ["cube 20mm.gx", "rod_cover.gx"])
+    // Another layout: names are still found.
+    let plain = Data("CMD M661 Received.\r\nok\r\n0:/user/a.gx\r\n0:/user/b.g\r\n".utf8)
+    #expect(VoxelProtocol.parseFileList(plain) == ["a.gx", "b.g"])
+    #expect(VoxelProtocol.parseFileList(Data("CMD M661 Received.\r\nok\r\n".utf8)).isEmpty)
+}
+
+@MainActor
+@Test func storedFilesAreListedAndPrintOnlyAfterConfirming() async throws {
+    let mock = try startMock(heat: 0.1, print: 30)
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    p.requestPrint(name: "rod_cover", gx: smallGX)
+    guard case .print(let r) = p.pending else { Issue.record("no confirmation asked"); return }
+    p.confirmPrint(r, start: false)
+    try await waitUntil("upload", p) { mock.files["rod_cover.gx"] != nil && p.activity == .idle }
+
+    var started: [(String, Data?)] = []
+    p.onStarted = { name, gx, _ in started.append((name, gx)) }
+    let files = try await p.storedFiles()
+    #expect(files == ["rod_cover.gx"])
+    #expect(acting(mock.commands).isEmpty)
+    // Listing leaves the printer free for the next conversation.
+    _ = try await p.storedFiles()
+
+    p.requestStartStored(name: "rod_cover.gx")
+    #expect(p.pending == .startStored("rod_cover.gx"))
+    #expect(acting(mock.commands).isEmpty)
+    await p.confirmStartStored("rod_cover.gx")
+    try await waitUntil("printing", p) { p.status?.state == .printing || p.status?.state == .heating }
+    #expect(mock.commands.contains("M23 0:/user/rod_cover.gx"))
+    #expect(started.count == 1 && started[0].0 == "rod_cover.gx" && started[0].1 == nil)
+    // A second stored print isn't offered while it's busy.
+    p.requestStartStored(name: "rod_cover.gx")
+    #expect(p.pending == nil)
+    p.disconnect()
+}

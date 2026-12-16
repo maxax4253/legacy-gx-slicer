@@ -66,11 +66,35 @@ public struct PrintSettings: Codable, Equatable, Sendable {
     /// Overrides for the material's temperatures. nil = material default.
     public var nozzleTemp: Int?
     public var bedTemp: Int?
+    /// A saved filament profile in use (a copy of it). nil = the plain material defaults.
+    public var profile: MaterialProfile?
 
     public init() {}
 
-    public var effectiveNozzleTemp: Int { nozzleTemp ?? material.nozzleTemp }
-    public var effectiveBedTemp: Int { bedTemp ?? material.bedTemp }
+    public var effectiveNozzleTemp: Int { nozzleTemp ?? profile?.nozzleTemp ?? material.nozzleTemp }
+    public var effectiveBedTemp: Int { bedTemp ?? profile?.bedTemp ?? material.bedTemp }
+    public var fanPercent: Int { profile?.fanPercent ?? material.fanPercent }
+    public var printSpeed: Int { profile?.printSpeed ?? material.printSpeed }
+    public var density: Double { profile?.density ?? material.density }
+    /// The filament's name for the summary: the profile's, or PLA / PETG.
+    public var materialName: String { profile?.name ?? material.title }
+
+    /// Uses a saved profile: its base material, its values, and no temperature overrides.
+    public mutating func use(_ p: MaterialProfile?) {
+        profile = p
+        if let p { material = p.base }
+        nozzleTemp = nil
+        bedTemp = nil
+    }
+
+    /// These settings with one model's own choices applied.
+    public func applying(_ o: ModelOverrides) -> PrintSettings {
+        var s = self
+        if let v = o.infillPercent { s.infillPercent = v }
+        if let v = o.infillPattern { s.infillPattern = v }
+        if let v = o.walls { s.walls = v }
+        return s
+    }
     /// First layer runs 5 °C hotter, as FlashPrint does (215 then 210 for PLA).
     public var firstLayerNozzleTemp: Int { min(effectiveNozzleTemp + 5, Voxel.maxNozzleTemp) }
 
@@ -85,8 +109,71 @@ public struct PrintSettings: Codable, Equatable, Sendable {
         }
         if !(0...100).contains(infillPercent) { p.append("Infill must be between 0 and 100 %.") }
         if !(1...10).contains(walls) { p.append("Walls must be between 1 and 10.") }
+        if let profile { p += profile.problems }
         return p
     }
+}
+
+/// A filament profile the user saved: a brand or colour with its own temperatures and speed.
+public struct MaterialProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id = UUID()
+    public var name: String
+    /// PLA or PETG: what the profile starts from.
+    public var base: PrintSettings.Material
+    public var nozzleTemp: Int
+    public var bedTemp: Int
+    public var fanPercent: Int
+    public var printSpeed: Int
+    /// g/cm³, for the weight estimate.
+    public var density: Double
+
+    public init(name: String, base: PrintSettings.Material) {
+        self.name = name
+        self.base = base
+        nozzleTemp = base.nozzleTemp
+        bedTemp = base.bedTemp
+        fanPercent = base.fanPercent
+        printSpeed = base.printSpeed
+        density = base.density
+    }
+
+    public static let speedRange = 10...150
+    public static let densityRange = 0.8...2.0
+
+    /// Problems that stop slicing. The temperature limits are the Voxel's.
+    public var problems: [String] {
+        var p = [String]()
+        let n = name.isEmpty ? "The profile" : "“\(name)”"
+        if !(150...Voxel.maxNozzleTemp).contains(nozzleTemp) {
+            p.append("\(n): nozzle temperature must be between 150 and \(Voxel.maxNozzleTemp) °C.")
+        }
+        if !(0...Voxel.maxBedTemp).contains(bedTemp) {
+            p.append("\(n): bed temperature must be between 0 and \(Voxel.maxBedTemp) °C.")
+        }
+        if !(0...100).contains(fanPercent) { p.append("\(n): fan must be between 0 and 100 %.") }
+        if !Self.speedRange.contains(printSpeed) {
+            p.append("\(n): speed must be between \(Self.speedRange.lowerBound) and \(Self.speedRange.upperBound) mm/s.")
+        }
+        if !Self.densityRange.contains(density) { p.append("\(n): density must be between 0.8 and 2.0 g/cm³.") }
+        return p
+    }
+}
+
+/// Settings one model has of its own. nil = the bed-wide setting.
+public struct ModelOverrides: Codable, Equatable, Hashable, Sendable {
+    public var infillPercent: Int?
+    public var infillPattern: PrintSettings.InfillPattern?
+    public var walls: Int?
+
+    public init(infillPercent: Int? = nil, infillPattern: PrintSettings.InfillPattern? = nil, walls: Int? = nil) {
+        self.infillPercent = infillPercent
+        self.infillPattern = infillPattern
+        self.walls = walls
+    }
+
+    public var isEmpty: Bool { infillPercent == nil && infillPattern == nil && walls == nil }
+    /// How many settings this model has of its own.
+    public var count: Int { [infillPercent != nil, infillPattern != nil, walls != nil].filter { $0 }.count }
 }
 
 /// The Monoprice Voxel as CuraEngine needs to know it, plus the user's choices.
@@ -130,9 +217,9 @@ public enum VoxelProfile {
         o["material_final_print_temperature"] = n(Double(s.effectiveNozzleTemp))
         o["material_bed_temperature"] = n(Double(s.effectiveBedTemp))
         o["material_bed_temperature_layer_0"] = n(Double(s.effectiveBedTemp))
-        o["cool_fan_enabled"] = .value(.bool(s.material.fanPercent > 0))
-        o["cool_fan_speed"] = n(Double(s.material.fanPercent))
-        o["speed_print"] = n(Double(s.material.printSpeed))
+        o["cool_fan_enabled"] = .value(.bool(s.fanPercent > 0))
+        o["cool_fan_speed"] = n(Double(s.fanPercent))
+        o["speed_print"] = n(Double(s.printSpeed))
         o["infill_sparse_density"] = n(Double(s.infillPercent))
         o["infill_pattern"] = .value(.string(s.infillPattern.rawValue))
         o["wall_line_count"] = n(Double(s.walls))
@@ -140,7 +227,7 @@ public enum VoxelProfile {
         o["support_structure"] = .value(.string(s.supports == .tree ? "tree" : "normal"))
         o["support_type"] = .value(.string(s.supportsFromBedOnly ? "buildplate" : "everywhere"))
         o["adhesion_type"] = .value(.string(s.adhesion.rawValue))
-        o["material_density"] = n(s.material.density)
+        o["material_density"] = n(s.density)
         return o
     }
 }

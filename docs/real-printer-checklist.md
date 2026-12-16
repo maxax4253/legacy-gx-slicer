@@ -62,6 +62,17 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
   free it: only switching the printer off and on does. The app now always finishes its
   conversation before quitting (also on SIGTERM).
 
+## F. Added 2026-12-16: files on the printer, history, menu-bar camera
+
+1. Connect panel › **Files on the printer** › **Show**. It only reads (M661). Does the list
+   match what the printer's own screen shows under its files? If it's empty or wrong, open
+   **Printer replies** and send me the text after "CMD M661".
+2. Click **Print** next to a file. It must ask first; say Cancel the first time. Then try it for
+   real with a small file: it should start straight from the printer's storage.
+3. After any print started from the app, **File › Print History** (⌘Y) lists it, and says
+   Finished or Cancelled when it ends.
+4. Click the printer icon in the menu bar during a print: the camera picture should show there.
+
 ## D. Things I couldn't know without the printer
 
 - Exact status wording (MachineStatus / MoveMode values while heating, paused and finished).
@@ -70,6 +81,8 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
 - What the printer does with a half-sent file if you press × during an upload.
 - Whether the Voxel accepts the `.gx` header Legacy GX Slicer writes (field 0x28 still unconfirmed).
 - Whether the Voxel answers the discovery message on 225.0.0.9:19000, and its camera's port.
+- The exact layout of the Voxel's M661 file list (the app reads the usual Flashforge layout and
+  falls back to finding names ending in .gx, .g or .gcode).
 
 ## Developer note
 

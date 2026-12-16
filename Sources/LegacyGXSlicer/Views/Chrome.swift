@@ -172,6 +172,12 @@ struct ModelListCard: View {
                                     .font(.system(size: 10))
                                 Text(m.name).lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
+                                if !m.placed.overrides.isEmpty {
+                                    Image(systemName: "slider.horizontal.3")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                        .help("Has settings of its own (Print Settings)")
+                                }
                                 if state.getsSupports(m) {
                                     Image(systemName: "building.columns")
                                         .font(.system(size: 9))
@@ -323,7 +329,11 @@ struct ModelActions: View {
         Button("Duplicate") { state.select(model: id); state.duplicateModel() }
         Button("Lay Flat") { state.select(model: id); state.layFlatAutomatically() }
         Button("Repair Mesh") { state.repairModel(id) }
+        Button("Cut…") { state.select(model: id); state.tool = .cut; state.prepareCut(); state.panelOpen = true }
         SupportsChoice(id: id)
+        if state.models.count > 1 {
+            Button("Print Settings for This Model…") { state.select(model: id); state.tool = .settings; state.panelOpen = true }
+        }
         Divider()
         Button("Delete", role: .destructive) { state.removeModel(id) }
     }

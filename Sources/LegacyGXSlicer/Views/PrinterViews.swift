@@ -26,6 +26,16 @@ struct ConnectPanel: View {
                 BusyNote()
             }
 
+            if printer.isOnline {
+                Divider()
+                PrinterFilesSection()
+            }
+            Button { state.showHistory = true } label: { Label("Print History…", systemImage: "clock.arrow.circlepath") }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Past prints, with their settings; print one again (⌘Y)")
+            Divider()
+
             if !state.useSimulatedPrinter {
                 DisclosureGroup("Add by IP address", isExpanded: $showAddress) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -485,6 +495,9 @@ extension View {
                 Button("Print") { p.confirmPrint(r, start: true) }
                 Button("Send Without Starting") { p.confirmPrint(r, start: false) }
                 Button("Cancel", role: .cancel) { p.dismissPending() }
+            case .startStored(let name):
+                Button("Print") { Task { await p.confirmStartStored(name) } }
+                Button("Cancel", role: .cancel) { p.dismissPending() }
             case .resume:
                 Button("Resume") { Task { await p.confirmResume() } }
                 Button("Stay Paused", role: .cancel) { p.dismissPending() }
@@ -501,6 +514,13 @@ extension View {
 
                 Make sure the bed is clear and filament is loaded.
                 """)
+            case .startStored:
+                Text("""
+                \(state.printerAddressLabel) will heat up, home and print this file from its own storage, \
+                with the temperatures it was sliced with.
+
+                Make sure the bed is clear and filament is loaded.
+                """)
             case .resume:
                 Text("The nozzle will heat up again and the head will move back to the print.")
             case .cancel:
@@ -513,6 +533,7 @@ extension View {
 private func alertTitle(_ c: PrinterController.Confirmation?) -> String {
     switch c {
     case .print(let r): "Print “\(r.name)”?"
+    case .startStored(let n): "Print “\(n)” from the printer?"
     case .resume: "Resume printing?"
     case .cancel: "Cancel this print?"
     case nil: ""

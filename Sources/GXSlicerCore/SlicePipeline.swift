@@ -115,7 +115,7 @@ public enum FlashPrintStyle {
             // The Voxel runs Flashforge Adventurer 3 firmware; FlashPrint labels its files this way.
             ";machine_type: Adventurer 3 Series",
             ";right_extruder_material: \(s.material.title)",
-            ";right_extruder_material_density: \(s.material.density)",
+            ";right_extruder_material_density: \(s.density)",
             ";filament_diameter0: 1.75",
             ";right_extruder_temperature: \(s.effectiveNozzleTemp)",
             ";layer_height: \(s.quality.layerHeight)",
@@ -124,7 +124,7 @@ public enum FlashPrintStyle {
             ";bottom_solid_layers: 3",
             ";fill_density: \(s.infillPercent)%",
             ";fill_pattern: \(s.infillPattern.rawValue)",
-            ";base_print_speed: \(s.material.printSpeed)",
+            ";base_print_speed: \(s.printSpeed)",
             ";travel_speed: 80",
             ";platform_temperature: \(s.effectiveBedTemp)",
             ";layer_total_count: \(info.layerCount)",
@@ -216,6 +216,20 @@ public struct SlicePipeline: Sendable {
         return (s, wants)
     }
 
+    /// The settings one model needs on top of the print's: everything its own choices change,
+    /// worked out the way Cura does (so derived values such as infill line spacing follow).
+    func meshSettings(for m: PlacedModel, supports: Bool, bed: PrintSettings,
+                      resolved: [String: PyValue]) throws -> [String: String] {
+        var own = SettingsResolver(definitions: definitions, overrides: VoxelProfile.overrides(bed.applying(m.overrides)))
+        own.overrides["support_enable"] = .value(.bool(supports))
+        let values = try own.resolveAll()
+        var out = ["support_enable": supports ? "true" : "false"]
+        for (k, v) in values where definitions.settings[k]?.perMesh == true && resolved[k] != v && k != "support_enable" {
+            out[k] = SettingsResolver.engineString(v)
+        }
+        return out
+    }
+
     public func slice(_ model: PlacedModel, settings: PrintSettings, workFolder: URL,
                       progress: (@Sendable (Double) -> Void)? = nil) async throws -> Output {
         try await slice([model], settings: settings, workFolder: workFolder, progress: progress)
@@ -232,24 +246,30 @@ public struct SlicePipeline: Sendable {
             guard blocking.isEmpty else { throw Failure.placement(blocking) }
         }
 
+        for m in models {
+            let own = settings.applying(m.overrides).problems
+            guard own.isEmpty else { throw Failure.settings(own) }
+        }
+
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
         let mesh = Mesh(vertices: models.flatMap { $0.transformedMesh().vertices })
+        let resolved = try SettingsResolver(definitions: definitions, overrides: VoxelProfile.overrides(settings)).resolveAll()
         var meshes: [(url: URL, settings: [String: String])] = []
-        if Set(wants).count <= 1 {
+        let allSame = Set(wants).count <= 1 && models.allSatisfy { $0.overrides.isEmpty }
+        if allSame {
             // Every model the same: one file, as before.
             let stl = workFolder.appendingPathComponent("model.stl")
             try STL.binary(mesh).write(to: stl)
             meshes = [(stl, [:])]
         } else {
-            // Supports differ: one file per model, each with its own choice.
+            // Models differ: one file per model, each with the settings that differ for it.
             for (i, m) in models.enumerated() {
                 let stl = workFolder.appendingPathComponent("model-\(i).stl")
                 try STL.binary(m.transformedMesh()).write(to: stl)
-                meshes.append((stl, ["support_enable": wants[i] ? "true" : "false"]))
+                meshes.append((stl, try meshSettings(for: m, supports: wants[i], bed: settings, resolved: resolved)))
             }
         }
 
-        let resolved = try SettingsResolver(definitions: definitions, overrides: VoxelProfile.overrides(settings)).resolveAll()
         let raw = try await engine.slice(meshes: meshes, settings: resolved, workFolder: workFolder, progress: progress)
         let info = FlashPrintStyle.info(fromEngine: raw.gcode)
         guard info.layerCount > 0 else { throw Failure.empty }
@@ -265,13 +285,13 @@ public struct SlicePipeline: Sendable {
             infillPercent: UInt16(settings.infillPercent),
             layerHeightMicrons: UInt16((settings.quality.layerHeight * 1000).rounded()),
             shells: UInt16(settings.walls),
-            printSpeed: UInt16(settings.material.printSpeed),
+            printSpeed: UInt16(settings.printSpeed),
             bedTemp: UInt16(settings.effectiveBedTemp),
             nozzleTemp: UInt16(settings.effectiveNozzleTemp))
         let preview = GX.bmp(rgb: Thumbnail.render(mesh))
         let gx = GX.write(header: header, preview: preview, gcode: Data(program.utf8))
         // Filament is 1.75 mm across: grams = length × area × density.
-        let grams = info.filamentMM * .pi * 0.875 * 0.875 * settings.material.density / 1000
+        let grams = info.filamentMM * .pi * 0.875 * 0.875 * settings.density / 1000
         return Output(gx: gx, gcode: program, header: header, layerCount: info.layerCount, check: report, grams: grams)
     }
 }

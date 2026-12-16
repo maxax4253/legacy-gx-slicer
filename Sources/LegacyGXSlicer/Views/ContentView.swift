@@ -38,9 +38,10 @@ struct ContentView: View {
                         CameraCard()
                     }
                 }
-                .padding(.trailing, 16)
+                // Clear of the tool strip on the right, and never past the window's edge.
+                .padding(.trailing, 72)
                 .padding(.bottom, state.isPreviewing ? 150 : 76)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .transition(.scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
             }
 
             VStack {
@@ -75,6 +76,7 @@ struct ContentView: View {
             Text(state.errorMessage ?? "")
         }
         .printerConfirmations(state)
+        .sheet(isPresented: $state.showHistory) { HistoryView().environment(state) }
     }
 
     /// Everything that floats over the bed.
