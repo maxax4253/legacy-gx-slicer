@@ -18,22 +18,12 @@ struct ConnectPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             PrinterList()
 
-            if let m = printer.message, printer.link != .online || printer.isBusy {
+            if let m = printer.message, printer.link != .online, !printer.isBusy {
                 Text(m).font(.caption).foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if printer.isBusy {
-                VStack(alignment: .leading, spacing: 6) {
-                    if printer.isWatchOnly {
-                        Label("Watching only: status, temperatures and progress still show, but nothing can be sent to the printer until it's free.",
-                              systemImage: "eye")
-                            .font(.caption.weight(.medium))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Text("Close FlashPrint or a phone app if one is connected to the printer. If nothing else is, the printer is still holding on to a connection that was cut off: it lets go only when it's switched off and on again. Wait until the print has finished before doing that.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                BusyNote()
             }
 
             if !state.useSimulatedPrinter {
@@ -255,7 +245,8 @@ private struct PrinterList: View {
         var parts = [state.useSimulatedPrinter ? "on this Mac" : p.host]
         if current, let s = state.printer.status, state.printer.isOnline { parts.append(s.state.title) }
         else if current, let s = state.printer.status, state.printer.isWatchOnly { parts.append("\(s.state.title) · watching only") }
-        else if current, state.printer.isBusy { parts.append("busy with another program") }
+        else if current, let e = state.printer.estimate() { parts.append(e.probablyDone ? "probably finished" : "printing · \(Int(e.fraction * 100)) % (estimated)") }
+        else if current, state.printer.isBusy { parts.append("not taking connections · retrying") }
         else if current, case .lost = state.printer.link { parts.append("can't reach it") }
         else if let t = p.type, t != p.name { parts.append(t) }
         return parts.joined(separator: " · ")
@@ -294,9 +285,14 @@ struct StatusBar: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
+        // Ticks so an estimated progress keeps moving while the printer isn't answering.
+        TimelineView(.periodic(from: .now, by: 10)) { _ in bar }
+    }
+
+    private var bar: some View {
         let printer = state.printer
         let s = printer.status
-        HStack(spacing: 16) {
+        return HStack(spacing: 16) {
             HStack(spacing: 7) {
                 Circle().fill(dotColor).frame(width: 8, height: 8)
                 Text(headline)
@@ -316,7 +312,12 @@ struct StatusBar: View {
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            if let done = printer.finishDate {
+            if let e = printer.estimate(), let done = e.finish, !e.probablyDone {
+                Text("done ≈ \(done.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+                    .help("Estimated from when the print started; live status comes back when the printer answers.")
+            } else if let done = printer.finishDate {
                 Text("done ≈ \(done.formatted(date: .omitted, time: .shortened))")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .lineLimit(1)
@@ -328,7 +329,7 @@ struct StatusBar: View {
                     Image(systemName: state.showCamera ? "video.fill" : "video")
                 }
                 .help(state.showCamera ? "Hide the camera" : "Show the printer's camera")
-                .disabled(!printer.isOnline && !state.showCamera)
+                .disabled(state.cameraAddressHost == nil && !state.showCamera)
             }
             pauseResumeButton
             cancelButton
@@ -341,6 +342,7 @@ struct StatusBar: View {
 
     private var dotColor: Color {
         let p = state.printer
+        if !p.canShowStatus, p.estimate() != nil { return Theme.accent.opacity(0.6) }
         guard p.canShowStatus else { return p.link.color }
         if p.isWatchOnly { return .orange }
         switch p.status?.state {
@@ -358,7 +360,11 @@ struct StatusBar: View {
         case .idle: break
         }
         guard p.canShowStatus, let s = p.status else {
-            if p.isBusy { return "Printer busy with another program" }
+            if let e = p.estimate() {
+                let what = e.probablyDone ? "Probably finished" : e.paused ? "Paused" : "Printing"
+                return [what, e.name].compactMap { $0 }.joined(separator: " · ")
+            }
+            if p.isBusy { return "Printer not taking connections · retrying" }
             return p.link == .off ? "No printer connected" : p.link.title
         }
         let watching = p.isWatchOnly ? " · watching only" : ""
@@ -374,6 +380,7 @@ struct StatusBar: View {
     private var progress: Double? {
         let p = state.printer
         if case .uploading(_, let v) = p.activity { return v }
+        if let e = p.estimate() { return e.fraction }
         guard let s = p.status, [.printing, .heating, .paused].contains(s.state) else { return nil }
         return s.progress
     }
@@ -381,6 +388,11 @@ struct StatusBar: View {
     private var progressText: String {
         let p = state.printer
         if case .uploading(_, let v) = p.activity { return "\(Int(v * 100)) % sent" }
+        if let e = p.estimate() {
+            var parts = ["≈ \(Int(e.fraction * 100)) %"]
+            if e.elapsed >= 60 { parts.append("\(duration(Int(e.elapsed))) in") }
+            return parts.joined(separator: " · ")
+        }
         guard let s = p.status, [.printing, .heating, .paused].contains(s.state) else { return "—" }
         var parts: [String] = []
         if let v = s.progress { parts.append("\(Int(v * 100)) %") }
@@ -510,4 +522,37 @@ private func alertTitle(_ c: PrinterController.Confirmation?) -> String {
 func duration(_ s: Int) -> String {
     let h = s / 3600, m = (s % 3600 + 30) / 60
     return h > 0 ? "\(h) h \(m) min" : "\(max(m, 1)) min"
+}
+
+/// Shown while the printer refuses connections: what's going on, calmly, and what to do.
+private struct BusyNote: View {
+    @Environment(AppState.self) private var state
+    @State private var showWhy = false
+
+    var body: some View {
+        let p = state.printer
+        VStack(alignment: .leading, spacing: 6) {
+            if p.isWatchOnly {
+                Label("Watching only: live status shows, but nothing can be sent until the printer is free.", systemImage: "eye")
+                    .font(.caption.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if p.estimate() != nil {
+                Label("The printer isn't answering right now, so progress is estimated from when the print started. Live status comes back by itself.",
+                      systemImage: "clock")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Label("The printer isn't taking connections right now. Legacy GX Slicer keeps trying.", systemImage: "arrow.clockwise")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup("Why, and how to fix it", isExpanded: $showWhy) {
+                Text("The Voxel lets one program control it at a time, and it says another one has control. Close FlashPrint or a phone app if one is connected. If nothing else is, the printer is holding on to an old connection: it lets go only when it's switched off and on. Wait until the print has finished before doing that. The camera doesn't need control, so it keeps working.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
+            .font(.caption)
+        }
+    }
 }

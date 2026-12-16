@@ -647,7 +647,8 @@ extension AppState {
                     if let name = printer.machine?.displayName { rememberedPrinterName = name }
                 }
             }
-            if printer.isOnline { Notifier.requestPermission(); checkForCamera() }
+            if printer.isOnline { Notifier.requestPermission() }
+            checkForCamera()
         }
     }
 

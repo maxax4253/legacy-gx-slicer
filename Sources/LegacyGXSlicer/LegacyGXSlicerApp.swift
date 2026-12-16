@@ -167,6 +167,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { !(state?.printer.status?.state.isActive ?? false) }
     }
 
+    private var quitting = false
+
+    /// Quitting waits (in the background, up to 20 s) for any conversation with the printer to
+    /// finish and give control back: a Voxel left mid-conversation stays locked until restarted.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let state, !quitting else { return .terminateNow }
+            quitting = true
+            state.stopCamera()
+            let wait = state.printer.stopForQuit()
+            DispatchQueue.global().async {
+                wait()
+                DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            return .terminateLater
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { state?.shutDown() }
     }

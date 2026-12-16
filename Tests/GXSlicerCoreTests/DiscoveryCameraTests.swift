@@ -296,3 +296,50 @@ private final class RawServer: @unchecked Sendable {
     }
     #expect(got.states.contains(.failed("The camera turned the connection down. Nothing is listening on port 1.")))
 }
+
+// MARK: - Never leaving the printer locked
+
+@Test func slowPrinterAlwaysGetsControlBack() async throws {
+    let mock = MockVoxel()
+    try mock.start()
+    defer { mock.stop() }
+    // Slower than discovery's 2-second check: it used to hang up before control was given back.
+    mock.replyDelay = 2.5
+    let info = VoxelClient.identify(host: "127.0.0.1", port: mock.port, timeout: 2)
+    #expect(info?.name == mock.machineName)
+    #expect(mock.commands.last == "M602")
+    #expect(!mock.controlHeldElsewhere)
+    mock.replyDelay = 0
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    _ = try await c.status()            // still free for the next program
+}
+
+@MainActor @Test func lockedPrinterShowsEstimatedProgress() async throws {
+    let mock = MockVoxel()
+    try mock.start()
+    defer { mock.stop() }
+    mock.controlHeldElsewhere = true
+    let c = PrinterController()
+    let started = Date().addingTimeInterval(-1800)
+    c.savedJob = SavedJob(host: "127.0.0.1", name: "bracket.gx", started: started, estimate: 3600,
+                          pausedTotal: 0, pausedAt: nil)
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(c.isBusy)
+    let e = try #require(c.estimate())
+    #expect(abs(e.fraction - 0.5) < 0.01)
+    #expect(e.name == "bracket.gx")
+    #expect(abs(e.remaining - 1800) < 5)
+    #expect(!e.probablyDone)
+    // Disconnecting keeps the estimate; reconnecting to a free printer shows live status instead.
+    c.disconnect()
+    #expect(c.estimate() != nil)
+    mock.controlHeldElsewhere = false
+    await c.connect(host: "127.0.0.1", port: mock.port)
+    #expect(c.canShowStatus)
+    #expect(c.estimate() == nil)
+    c.disconnect()
+    // Long past its estimate: no more guessing.
+    c.savedJob = SavedJob(host: "127.0.0.1", name: "old.gx", started: Date().addingTimeInterval(-6 * 3600),
+                          estimate: 3600, pausedTotal: 0, pausedAt: nil)
+    #expect(c.estimate() == nil)
+}

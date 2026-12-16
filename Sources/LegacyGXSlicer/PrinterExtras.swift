@@ -44,9 +44,9 @@ extension AppState {
         guard !useSimulatedPrinter, remembersPrinter, VoxelClient.isIPv4(printerIP) else { return }
         Task {
             await printer.connect(host: printerIP)
+            checkForCamera()          // the camera has its own port: it works even if control doesn't
             if printer.isOnline {
                 if let name = printer.machine?.displayName { rememberedPrinterName = name }
-                checkForCamera()
                 return
             }
             isSearchingPrinters = true
@@ -172,6 +172,9 @@ extension AppState {
     }
 
     var hasCamera: Bool { cameraAvailability != .none }
+
+    /// The printer's address for the camera, whether or not the app has control of the printer.
+    var cameraAddressHost: String? { useSimulatedPrinter ? "127.0.0.1" : cameraHost }
 
     func toggleCamera() {
         if showCamera { closeCamera() } else { openCamera(auto: false) }

@@ -165,9 +165,20 @@ public final class PrinterController {
         }
     }
 
+    /// Whether a conversation with the printer is under way or queued.
+    public var isTalking: Bool { client?.isTalking ?? false }
+
+    /// For quitting without freezing the window: stops now and returns a wait, to run off the
+    /// main thread, that ends once the conversation in progress has given control back.
+    public func stopForQuit(timeout: TimeInterval = 20) -> @Sendable () -> Void {
+        let c = client
+        disconnect()
+        return { c?.waitUntilIdle(timeout: timeout) }
+    }
+
     /// For quitting: stops, then waits for a conversation in progress to end properly (with
     /// M602), so the printer isn't left thinking a vanished program still controls it.
-    public func shutDown(timeout: TimeInterval = 3) {
+    public func shutDown(timeout: TimeInterval = 20) {
         let c = client
         disconnect()
         c?.waitUntilIdle(timeout: timeout)
@@ -328,6 +339,30 @@ public final class PrinterController {
     public var finishDate: Date? {
         guard let r = remainingSeconds, status?.state != .paused else { return nil }
         return Date().addingTimeInterval(r)
+    }
+
+    /// Progress worked out from when the print started, for when the printer can't be asked:
+    /// it's busy, unreachable, or disconnected. Only for a print Legacy GX Slicer started.
+    public struct Estimate: Equatable, Sendable {
+        public var name: String?
+        public var fraction: Double
+        public var elapsed: TimeInterval
+        public var remaining: TimeInterval
+        public var paused: Bool
+        public var finish: Date? { paused ? nil : Date().addingTimeInterval(remaining) }
+        /// Past its estimated time: probably done.
+        public var probablyDone: Bool { remaining <= 0 }
+    }
+
+    public func estimate(now: Date = Date()) -> Estimate? {
+        guard !canShowStatus, let j = savedJob, let total = j.estimate, total > 0 else { return nil }
+        if let host, host != j.host { return nil }
+        let pausedNow = j.pausedAt.map { now.timeIntervalSince($0) } ?? 0
+        let elapsed = max(0, now.timeIntervalSince(j.started) - j.pausedTotal - pausedNow)
+        // Long past the estimate: it's over, whatever happened. Don't guess any more.
+        guard elapsed < Double(total) * 1.5 + 3600 else { return nil }
+        return Estimate(name: j.name, fraction: min(elapsed / Double(total), 1), elapsed: elapsed,
+                        remaining: max(Double(total) - elapsed, 0), paused: j.pausedAt != nil)
     }
 
     // MARK: Requests (these only ask)

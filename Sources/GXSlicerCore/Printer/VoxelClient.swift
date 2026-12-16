@@ -25,7 +25,7 @@ public enum PrinterError: Error, LocalizedError, Equatable {
         case .unsafe(let why): "Not sent: \(why)"
         case .notReady(let why): why
         case .cancelled: "Cancelled."
-        case .busy: "The printer says another program has control of it. This app keeps trying and reconnects as soon as it's free."
+        case .busy: "The printer isn't taking connections right now (it says another program has control). Legacy GX Slicer keeps trying and switches to live status by itself."
         }
     }
 }
@@ -76,6 +76,22 @@ final class VoxelConnection {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
+
+    /// Changes how long sends and replies may take from now on.
+    func setTimeout(_ seconds: TimeInterval) {
+        var tv = timeval(tv_sec: Int(seconds), tv_usec: Int32((seconds - Double(Int(seconds))) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    /// Gives control back (M602) and waits for the printer to confirm, with time to spare.
+    /// A connection closed before the printer has read M602 can leave the Voxel locked until
+    /// it's restarted, so this never hurries, even when the conversation used short timeouts.
+    func releaseControl() {
+        setTimeout(VoxelConnection.releaseTimeout)
+        _ = try? command("M602")
+    }
+    static let releaseTimeout: TimeInterval = 12
 
     // Also runs when init throws after `fd` is set, so init never closes it itself
     // (closing twice could close another connection's freshly reused descriptor).
@@ -205,16 +221,18 @@ public final class VoxelClient: Sendable {
     }
 
     private static func identifyNow(host: String, port: UInt16, timeout: TimeInterval) -> MachineInfo? {
-        guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: timeout) else { return nil }
+        // Short timeout to find out whether anything answers; once it does, normal timeouts,
+        // because a printer that's busy printing can be slow to reply.
+        guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: 8) else { return nil }
         do {
             try c.command("M601 S1")
         } catch PrinterError.busy {
             return MachineInfo(type: nil, name: nil, firmware: nil, raw: "busy")
         } catch {
-            _ = try? c.command("M602")   // in case it took control but answered late
+            c.releaseControl()   // in case it took control but answered late
             return nil
         }
-        defer { _ = try? c.command("M602") }
+        defer { c.releaseControl() }
         return (try? c.command("M115")).flatMap(MachineInfo.parse)
     }
 
@@ -233,6 +251,7 @@ public final class VoxelClient: Sendable {
         let flag = CancelFlag()
         try await withTaskCancellationHandler {
             try await session { c in
+                c.setTimeout(30)
                 try c.command("M28 \(gx.count) 0:/user/\(name)")
                 var index = 0
                 var offset = 0
@@ -267,6 +286,12 @@ public final class VoxelClient: Sendable {
 
     /// Waits (up to `timeout`) for the conversation in progress to finish, so it ends with M602.
     /// A conversation cut off after M601 leaves the Voxel "controlled" until it's restarted.
+    public var isTalking: Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { done.signal() }
+        return done.wait(timeout: .now() + 0.05) == .timedOut
+    }
+
     public func waitUntilIdle(timeout: TimeInterval) {
         let done = DispatchSemaphore(value: 0)
         queue.async { done.signal() }
@@ -280,16 +305,16 @@ public final class VoxelClient: Sendable {
         return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 cont.resume(with: Result {
-                    let c = try VoxelConnection(host: host, port: port)
+                    let c = try VoxelConnection(host: host, port: port, ioTimeout: 15)
                     do {
                         try c.command("M601 S1")
                     } catch PrinterError.busy {
                         throw PrinterError.busy          // someone else's control: leave it alone
                     } catch {
-                        _ = try? c.command("M602")       // a late answer may still have given us control
+                        c.releaseControl()               // a late answer may still have given us control
                         throw error
                     }
-                    defer { _ = try? c.command("M602") }
+                    defer { c.releaseControl() }
                     return try body(c)
                 })
             }

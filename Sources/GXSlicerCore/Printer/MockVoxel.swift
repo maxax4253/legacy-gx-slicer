@@ -37,6 +37,12 @@ public final class MockVoxel: @unchecked Sendable {
         set { lock.withLock { _peek = newValue } }
     }
     private var _peek = false
+    /// Seconds before each reply, like a real printer that's busy printing.
+    public var replyDelay: Double {
+        get { lock.withLock { _delay } }
+        set { lock.withLock { _delay = newValue } }
+    }
+    private var _delay = 0.0
     public var timing: Timing {
         get { lock.withLock { _timing } }
         set { lock.withLock { _timing = newValue } }
@@ -168,6 +174,8 @@ public final class MockVoxel: @unchecked Sendable {
             }
         }
         func reply(_ s: String) {
+            let wait = lock.withLock { _delay }
+            if wait > 0 { Thread.sleep(forTimeInterval: wait) }
             let d = Data(s.replacingOccurrences(of: "\n", with: "\r\n").utf8)
             _ = d.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!, $0.count, 0) }
         }
