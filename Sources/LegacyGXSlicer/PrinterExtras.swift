@@ -164,8 +164,9 @@ extension AppState {
         guard let host = cameraHost else { return }
         cameraAvailability = .checking
         Task {
-            let port = await PrinterCamera.find(host: host)
+            let (port, results) = await PrinterCamera.search(host: host)
             guard cameraHost == host else { return }
+            cameraReport = PrinterCamera.describe(results)
             if let port { foundCameraPort = port } else { cameraAvailability = .none }
         }
     }
@@ -201,21 +202,21 @@ extension AppState {
             isFindingCamera = true
             cameraState = .connecting
             Task {
-                let port = await PrinterCamera.find(host: host)
+                let (port, results) = await PrinterCamera.search(host: host)
                 isFindingCamera = false
+                cameraReport = PrinterCamera.describe(results)
                 guard showCamera else { return }
                 if let port {
                     foundCameraPort = port
                     startCamera()
                 } else {
                     cameraAvailability = .none
-                    let tried = PrinterCamera.usualPorts.map(String.init).joined(separator: ", ")
-                    cameraState = .failed("No camera answered at \(host) (tried ports \(tried)). This printer may not have a network camera.")
+                    cameraState = .failed("No picture from \(host). \(PrinterCamera.describe(results)).")
                 }
             }
             return
         }
-        guard let a = cameraAddress, let url = PrinterCamera.streamURL(host: a.host, port: a.port) else {
+        guard let a = cameraAddress else {
             cameraState = .failed("Connect to the printer first.")
             return
         }
@@ -226,7 +227,7 @@ extension AppState {
             },
             onState: { [weak self] s in self?.cameraState = s })
         cameraStream = stream
-        stream.start(url: url)
+        stream.start(host: a.host, port: a.port)
     }
 
     func stopCamera() {

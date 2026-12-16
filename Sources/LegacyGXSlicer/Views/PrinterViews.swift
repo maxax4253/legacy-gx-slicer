@@ -75,6 +75,12 @@ struct ConnectPanel: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Check Again") { state.checkForCamera(force: true) }
                         }
+                        if let r = state.cameraReport {
+                            Text(r.prefix(1).uppercased() + r.dropFirst() + ".")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     } else if state.cameraAvailability == .checking {
                         Text("Looking for a camera…").font(.caption).foregroundStyle(.secondary)
                     }

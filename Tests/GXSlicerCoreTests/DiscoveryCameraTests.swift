@@ -208,3 +208,91 @@ import Testing
     #expect(!c.canShowStatus)
     c.disconnect()
 }
+
+// MARK: - Camera servers that aren't proper web servers
+
+/// A one-port server that sends `reply` to whoever connects, after reading their request.
+private final class RawServer: @unchecked Sendable {
+    let fd: Int32
+    let port: UInt16
+    init(reply: @escaping @Sendable () -> Data) throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard ok == 0, listen(fd, 4) == 0 else { throw POSIXError(.EADDRINUSE) }
+        var bound = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        port = UInt16(bigEndian: bound.sin_port)
+        self.fd = fd
+        Thread.detachNewThread {
+            while true {
+                let c = accept(fd, nil, nil)
+                guard c >= 0 else { return }
+                var buf = [UInt8](repeating: 0, count: 2048)
+                _ = read(c, &buf, buf.count)
+                let d = reply()
+                _ = d.withUnsafeBytes { write(c, $0.baseAddress, d.count) }
+                Thread.sleep(forTimeInterval: 0.2)
+                close(c)
+            }
+        }
+    }
+    func stop() { close(fd) }
+}
+
+@Test func cameraWithoutProperHeadersStillGivesPictures() async throws {
+    // Frames back to back with only a length line, no HTTP status line at all.
+    let jpeg = Data([0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9])
+    let server = try RawServer { Data("Content-Length: 7\r\nX-Timestamp: 1\r\n\r\n".utf8) + jpeg + jpeg }
+    defer { server.stop() }
+    let probe = await PrinterCamera.probe(host: "127.0.0.1", port: server.port, timeout: 2)
+    #expect(probe == .picture(jpeg))
+    let found = await PrinterCamera.search(host: "127.0.0.1", ports: [server.port], timeout: 2)
+    #expect(found.found == server.port)
+}
+
+@Test func cameraPortsSayWhatWentWrong() async throws {
+    let page = try RawServer { Data("HTTP/1.1 404 Not Found\r\n\r\nnope".utf8) }
+    defer { page.stop() }
+    let closedPort: UInt16 = 1            // nothing listens there
+    let (found, results) = await PrinterCamera.search(host: "127.0.0.1", ports: [closedPort, page.port], timeout: 2)
+    #expect(found == nil)
+    #expect(results.first { $0.port == closedPort }?.probe == .refused)
+    #expect(results.first { $0.port == page.port }?.probe == .notAPicture("HTTP/1.1 404 Not Found"))
+    let text = PrinterCamera.describe(results)
+    #expect(text.contains("port 1: turned the connection down"))
+    #expect(text.contains("404 Not Found"))
+}
+
+@Test @MainActor func liveStreamFromTheSimulatedCamera() async throws {
+    let mock = MockPeripherals()
+    try mock.start()
+    defer { mock.stop() }
+    final class Got: @unchecked Sendable { var frames = 0; var states: [MJPEGStream.State] = [] }
+    let got = Got()
+    let stream = MJPEGStream(onFrame: { _ in got.frames += 1 }, onState: { got.states.append($0) })
+    stream.start(host: "127.0.0.1", port: mock.cameraPort)
+    for _ in 0..<40 where got.frames < 2 { try await Task.sleep(for: .milliseconds(100)) }
+    stream.stop()
+    #expect(got.frames >= 2)
+    #expect(got.states.contains(.live))
+
+    // A closed port reports why.
+    let dead = MJPEGStream(onFrame: { _ in }, onState: { got.states.append($0) })
+    got.states = []
+    dead.start(host: "127.0.0.1", port: 1)
+    for _ in 0..<40 where !got.states.contains(where: { if case .failed = $0 { true } else { false } }) {
+        try await Task.sleep(for: .milliseconds(100))
+    }
+    #expect(got.states.contains(.failed("The camera turned the connection down. Nothing is listening on port 1.")))
+}

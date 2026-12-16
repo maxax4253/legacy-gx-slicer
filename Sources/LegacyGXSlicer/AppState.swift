@@ -152,6 +152,8 @@ final class AppState {
     }
     /// Whether the connected printer has a camera on the network, checked quietly after connecting.
     var cameraAvailability: CameraAvailability = .unknown
+    /// What each camera port did at the last search, to show when there's no picture.
+    var cameraReport: String?
     enum CameraAvailability { case unknown, checking, available, none }
     var isFindingCamera = false
     var cameraAtPrintStart: Bool = UserDefaults.standard.object(forKey: "cameraAtPrintStart") as? Bool ?? true {
