@@ -39,18 +39,8 @@ import Testing
     let jpeg = try await PrinterCamera.snapshot(host: "127.0.0.1", port: mock.cameraPort)
     #expect(jpeg.starts(with: [0xFF, 0xD8]))
 
-    // Read a little of the stream and split out frames.
-    let url = try #require(PrinterCamera.streamURL(host: "127.0.0.1", port: mock.cameraPort))
-    let (bytes, _) = try await URLSession.shared.bytes(from: url)
-    var splitter = MJPEGFrameSplitter()
-    var frames = 0
-    var chunk = Data()
-    for try await b in bytes {
-        chunk.append(b)
-        if chunk.count >= 4096 { frames += splitter.add(chunk).count; chunk.removeAll() }
-        if frames >= 2 { break }
-    }
-    #expect(frames >= 2)
+    // Reading frames from the stream is covered by liveStreamFromTheSimulatedCamera (the app's own
+    // reader). URLSession's byte stream sometimes deadlocks inside Foundation, so it isn't used here.
 }
 
 @Test func timelapseMakesAVideo() async throws {
