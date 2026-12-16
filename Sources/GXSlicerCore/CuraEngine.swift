@@ -37,6 +37,13 @@ public struct CuraEngineRunner: Sendable {
     /// Slices `stl` with fully resolved settings. `progress` gets 0…1.
     public func slice(stl: URL, settings: [String: PyValue], workFolder: URL,
                       progress: (@Sendable (Double) -> Void)? = nil) async throws -> Result {
+        try await slice(meshes: [(stl, [:])], settings: settings, workFolder: workFolder, progress: progress)
+    }
+
+    /// Slices several model files into one print. Each file can have settings of its own
+    /// (only ones CuraEngine allows per model, such as `support_enable`), given after it.
+    public func slice(meshes: [(url: URL, settings: [String: String])], settings: [String: PyValue], workFolder: URL,
+                      progress: (@Sendable (Double) -> Void)? = nil) async throws -> Result {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw RunError.missing(executable.path)
         }
@@ -48,7 +55,11 @@ public struct CuraEngineRunner: Sendable {
         for (k, v) in sorted { args += ["-s", "\(k)=\(SettingsResolver.engineString(v))"] }
         args += ["-e0", "-j", definitionsFolder.appendingPathComponent("fdmextruder.def.json").path]
         for (k, v) in sorted { args += ["-s", "\(k)=\(SettingsResolver.engineString(v))"] }
-        args += ["-l", stl.path, "-o", out.path]
+        for m in meshes {
+            args += ["-l", m.url.path]
+            for (k, v) in m.settings.sorted(by: { $0.key < $1.key }) { args += ["-s", "\(k)=\(v)"] }
+        }
+        args += ["-o", out.path]
 
         let process = Process()
         process.executableURL = executable

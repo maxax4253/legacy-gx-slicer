@@ -58,6 +58,8 @@ public enum PlacementProblem: Equatable, Sendable {
 /// A model on the bed: its original mesh (centred on its own origin) plus a transform.
 public struct PlacedModel: Sendable {
     public let base: Mesh
+    /// Supports for this model only: nil follows the bed-wide setting.
+    public var supportsOverride: Bool?
     public private(set) var transform = ModelTransform()
     /// Bounds of the rotated and scaled mesh before translation. Moving is cheap; rotating
     /// or scaling re-measures every vertex once.

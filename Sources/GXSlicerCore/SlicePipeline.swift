@@ -206,14 +206,25 @@ public struct SlicePipeline: Sendable {
         }
     }
 
+    /// Which models get supports, and the bed-wide settings that makes: supports are switched on
+    /// for the print if any model wants them (tree supports when the bed setting is None).
+    public static func supportPlan(_ models: [PlacedModel], _ settings: PrintSettings) -> (PrintSettings, [Bool]) {
+        let wants = models.map { $0.supportsOverride ?? (settings.supports != .none) }
+        var s = settings
+        if !wants.contains(true) { s.supports = .none }
+        else if s.supports == .none { s.supports = .tree }
+        return (s, wants)
+    }
+
     public func slice(_ model: PlacedModel, settings: PrintSettings, workFolder: URL,
                       progress: (@Sendable (Double) -> Void)? = nil) async throws -> Output {
         try await slice([model], settings: settings, workFolder: workFolder, progress: progress)
     }
 
     /// Slices every model on the bed into one print.
-    public func slice(_ models: [PlacedModel], settings: PrintSettings, workFolder: URL,
+    public func slice(_ models: [PlacedModel], settings bedSettings: PrintSettings, workFolder: URL,
                       progress: (@Sendable (Double) -> Void)? = nil) async throws -> Output {
+        let (settings, wants) = Self.supportPlan(models, bedSettings)
         guard settings.problems.isEmpty else { throw Failure.settings(settings.problems) }
         guard !models.isEmpty else { throw Failure.empty }
         for model in models {
@@ -223,11 +234,23 @@ public struct SlicePipeline: Sendable {
 
         try FileManager.default.createDirectory(at: workFolder, withIntermediateDirectories: true)
         let mesh = Mesh(vertices: models.flatMap { $0.transformedMesh().vertices })
-        let stl = workFolder.appendingPathComponent("model.stl")
-        try STL.binary(mesh).write(to: stl)
+        var meshes: [(url: URL, settings: [String: String])] = []
+        if Set(wants).count <= 1 {
+            // Every model the same: one file, as before.
+            let stl = workFolder.appendingPathComponent("model.stl")
+            try STL.binary(mesh).write(to: stl)
+            meshes = [(stl, [:])]
+        } else {
+            // Supports differ: one file per model, each with its own choice.
+            for (i, m) in models.enumerated() {
+                let stl = workFolder.appendingPathComponent("model-\(i).stl")
+                try STL.binary(m.transformedMesh()).write(to: stl)
+                meshes.append((stl, ["support_enable": wants[i] ? "true" : "false"]))
+            }
+        }
 
         let resolved = try SettingsResolver(definitions: definitions, overrides: VoxelProfile.overrides(settings)).resolveAll()
-        let raw = try await engine.slice(stl: stl, settings: resolved, workFolder: workFolder, progress: progress)
+        let raw = try await engine.slice(meshes: meshes, settings: resolved, workFolder: workFolder, progress: progress)
         let info = FlashPrintStyle.info(fromEngine: raw.gcode)
         guard info.layerCount > 0 else { throw Failure.empty }
 

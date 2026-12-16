@@ -286,3 +286,42 @@ func toolpathMatchesSlicedLayerCount() async throws {
     #expect(g[.travel]!.indices.count == 6)
     #expect(ToolpathMesh.build(layer, kinds: [.infill]).isEmpty)
 }
+
+@Test func supportPlanFollowsEachModel() {
+    let m = PlacedModel(mesh: Mesh(vertices: [[0, 0, 0], [10, 0, 0], [0, 10, 5]]))
+    var on = m; on.supportsOverride = true
+    var off = m; off.supportsOverride = false
+    var none = PrintSettings(); none.supports = .none
+    var normal = PrintSettings(); normal.supports = .normal
+    // One model asks for supports on a bed set to None: tree supports, for that model only.
+    let (s1, w1) = SlicePipeline.supportPlan([m, on], none)
+    #expect(s1.supports == .tree && w1 == [false, true])
+    // The bed's type is kept when it has one.
+    let (s2, w2) = SlicePipeline.supportPlan([m, off], normal)
+    #expect(s2.supports == .normal && w2 == [true, false])
+    // Nobody wants them: off for the print.
+    let (s3, w3) = SlicePipeline.supportPlan([off, off], normal)
+    #expect(s3.supports == .none && w3 == [false, false])
+}
+
+@Test(.enabled(if: engineInstalled))
+func supportsOnlyUnderTheModelThatHasThem() async throws {
+    let tee = try STL.read(url: projectRoot.appendingPathComponent("samples/tee_overhang.stl"))
+    var left = PlacedModel(mesh: tee)
+    left.moveFootprint(toX: -35, y: 0)
+    left.supportsOverride = true
+    var right = PlacedModel(mesh: tee)
+    right.moveFootprint(toX: 35, y: 0)          // follows the bed: None
+    var s = PrintSettings(); s.supports = .none
+    let work = FileManager.default.temporaryDirectory.appendingPathComponent("jp-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: work) }
+    let out = try await SlicePipeline(engineFolder: engineFolder).slice([left, right], settings: s, workFolder: work)
+    #expect(out.check.ok)
+    let t = try Toolpath.parse(gx: out.gx)
+    let support = t.layers.flatMap { $0.segments.filter { $0.kind == .support } }
+    #expect(!support.isEmpty)
+    #expect(support.allSatisfy { $0.from.x < 0 && $0.to.x < 0 }, "support found under the right-hand model")
+    // Both models are printed.
+    let walls = t.layers.flatMap { $0.segments.filter { $0.kind == .outerWall } }
+    #expect(walls.contains { $0.from.x < -20 } && walls.contains { $0.from.x > 20 })
+}

@@ -486,6 +486,7 @@ struct SliceOutcome {
     let id = UUID()
     let output: SlicePipeline.Output
     let placement: [UUID: ModelTransform]
+    let supportChoices: [UUID: Bool]
     let settings: PrintSettings
     let modelName: String
 }
@@ -503,7 +504,7 @@ extension AppState {
     /// The finished slice, if it still matches the model and settings on screen.
     var currentSlice: SliceOutcome? {
         guard case .done(let o) = slice, !models.isEmpty, o.settings == settings,
-              o.placement == currentPlacement else { return nil }
+              o.placement == currentPlacement, o.supportChoices == currentSupportChoices else { return nil }
         return o
     }
 
@@ -515,6 +516,34 @@ extension AppState {
 
     var currentPlacement: [UUID: ModelTransform] {
         Dictionary(uniqueKeysWithValues: models.map { ($0.id, $0.placed.transform) })
+    }
+
+    /// Models whose supports differ from the bed-wide setting.
+    var currentSupportChoices: [UUID: Bool] {
+        Dictionary(uniqueKeysWithValues: models.compactMap { m in m.placed.supportsOverride.map { (m.id, $0) } })
+    }
+
+    /// Whether this model gets supports: its own choice, or the bed-wide setting.
+    func getsSupports(_ m: LoadedModel) -> Bool {
+        m.placed.supportsOverride ?? (settings.supports != .none)
+    }
+
+    /// Supports for one model: true or false, or nil to follow the bed-wide setting. Undoable.
+    func setSupports(_ id: UUID, _ on: Bool?) {
+        guard let i = models.firstIndex(where: { $0.id == id }), models[i].placed.supportsOverride != on else { return }
+        recordModels()
+        models[i].placed.supportsOverride = on
+    }
+
+    /// "Add Supports" on a model's card: with one model, the bed-wide setting; with several,
+    /// just that model.
+    func addSupports(to id: UUID) {
+        if models.count == 1 {
+            setSupports(id, nil)
+            settings.supports = .tree
+        } else {
+            setSupports(id, true)
+        }
     }
 
     var canSlice: Bool {
@@ -533,6 +562,7 @@ extension AppState {
         let settings = settings
         let placed = models.map(\.placed)
         let placement = currentPlacement
+        let supportChoices = currentSupportChoices
         let name = plateName
         previewOn = false
         slice = .slicing(progress: 0)
@@ -549,7 +579,7 @@ extension AppState {
                     }
                 }
                 guard !Task.isCancelled else { return }
-                self.slice = .done(SliceOutcome(output: output, placement: placement,
+                self.slice = .done(SliceOutcome(output: output, placement: placement, supportChoices: supportChoices,
                                                 settings: settings, modelName: name))
                 // Show what will print: layers, supports, raft and all.
                 if !self.isPreviewing { self.togglePreview() }
@@ -761,7 +791,8 @@ extension AppState {
 
     /// Overhangs are worth supports and supports are off.
     var suggestsSupports: Bool {
-        settings.supports == .none && totalOverhangArea >= OverhangReport.significantArea
+        settings.supports == .none
+            && models.filter { !getsSupports($0) }.compactMap { overhangs[$0.id]?.area }.reduce(0, +) >= OverhangReport.significantArea
     }
 
     /// Overhang area across everything on the bed, in mm².

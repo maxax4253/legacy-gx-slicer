@@ -79,14 +79,30 @@ struct SupportsPanel: View {
             .labelsHidden()
             Toggle("Only from the bed", isOn: $state.settings.supportsFromBedOnly)
                 .toggleStyle(.checkbox)
-                .disabled(state.settings.supports == .none)
+                .disabled(!state.models.contains { state.getsSupports($0) })
             Text(state.settings.supports == .none
-                 ? "No supports. Overhangs steeper than about 50° may sag."
+                 ? (state.models.contains { $0.placed.supportsOverride == true }
+                    ? "No supports, except for models set to have them below (they get tree supports)."
+                    : "No supports. Overhangs steeper than about 50° may sag.")
                  : "Supports go under overhangs steeper than 50°. "
                    + (state.settings.supports == .tree ? "Tree supports use less plastic and are easier to remove." : ""))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if state.models.count > 1 {
+                Divider()
+                Text("Per model").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                ForEach(state.models) { m in
+                    HStack {
+                        Text(m.name).font(.caption).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        SupportsChoice(id: m.id, compact: true)
+                            .labelsHidden()
+                            .frame(width: 110)
+                    }
+                }
+            }
 
             Divider()
             if state.models.isEmpty {

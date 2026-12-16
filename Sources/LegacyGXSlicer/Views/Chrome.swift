@@ -172,6 +172,12 @@ struct ModelListCard: View {
                                     .font(.system(size: 10))
                                 Text(m.name).lineLimit(1).truncationMode(.middle)
                                 Spacer(minLength: 0)
+                                if state.getsSupports(m) {
+                                    Image(systemName: "building.columns")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                        .help(m.placed.supportsOverride == nil ? "Gets supports (bed setting)" : "Gets supports (set for this model)")
+                                }
                                 if selected {
                                     Button { state.removeModel(m.id) } label: {
                                         Image(systemName: "trash").font(.system(size: 10))
@@ -283,12 +289,13 @@ struct ModelInfoCard: View {
                 }
                 .controlSize(.small)
             }
-            if state.settings.supports == .none, state.overhangs[model.id]?.isSignificant == true, p.canPrint {
+            if !state.getsSupports(model), state.overhangs[model.id]?.isSignificant == true, p.canPrint {
                 Label("Overhangs need support", systemImage: "building.columns")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.orange)
                 HStack {
-                    Button("Add Supports") { state.settings.supports = .tree }
+                    Button("Add Supports") { state.addSupports(to: model.id) }
+                        .help(state.models.count > 1 ? "Supports for this model only" : "Turn on tree supports")
                     Button("Show") { state.tool = .supports; state.panelOpen = true }
                 }
                 .controlSize(.small)
@@ -316,7 +323,27 @@ struct ModelActions: View {
         Button("Duplicate") { state.select(model: id); state.duplicateModel() }
         Button("Lay Flat") { state.select(model: id); state.layFlatAutomatically() }
         Button("Repair Mesh") { state.repairModel(id) }
+        SupportsChoice(id: id)
         Divider()
         Button("Delete", role: .destructive) { state.removeModel(id) }
+    }
+}
+
+/// Supports for one model: like the bed, on or off. A menu in the right-click menu, a picker
+/// in the Supports panel.
+struct SupportsChoice: View {
+    @Environment(AppState.self) private var state
+    let id: UUID
+    var compact = false
+
+    var body: some View {
+        let bed = state.settings.supports == .none ? "none" : state.settings.supports.title.lowercased()
+        Picker(compact ? "" : "Supports", selection: Binding(
+            get: { state.models.first { $0.id == id }?.placed.supportsOverride },
+            set: { state.setSupports(id, $0) })) {
+            Text(compact ? "Bed (\(bed))" : "Like the Bed (\(bed))").tag(Bool?.none)
+            Text(compact ? "On" : "Supports On").tag(Bool?.some(true))
+            Text(compact ? "Off" : "Supports Off").tag(Bool?.some(false))
+        }
     }
 }
