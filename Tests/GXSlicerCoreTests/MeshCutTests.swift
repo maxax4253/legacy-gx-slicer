@@ -82,3 +82,32 @@ private let samples = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
     let decoded = try? JSONDecoder().decode(PrintSettings.self, from: Data(old.utf8))
     #expect(decoded?.infillPercent == 20 && decoded?.profile == nil)
 }
+
+@Test func cuttingADetailedWavyShapeStaysSolid() throws {
+    // A wavy cylinder, 3000 points round: a long outline full of dents.
+    let n = 3000, rings = 10
+    func p(_ i: Int, _ r: Int) -> SIMD3<Float> {
+        let a = Float(i % n) / Float(n) * 2 * .pi
+        let rad: Float = 30 + 3 * sin(a * 40)
+        return [rad * cos(a), rad * sin(a), Float(r) * 2]
+    }
+    var v = [SIMD3<Float>]()
+    for r in 0..<rings - 1 {
+        for i in 0..<n {
+            let a = p(i, r), b = p(i + 1, r), c = p(i + 1, r + 1), d = p(i, r + 1)
+            v += [a, b, c, a, c, d]
+        }
+    }
+    for r in [0, rings - 1] {
+        for i in 0..<n {
+            let a = p(i, r), b = p(i + 1, r), o = SIMD3<Float>(0, 0, Float(r) * 2)
+            v += r == 0 ? [o, b, a] : [o, a, b]
+        }
+    }
+    let m = Mesh(vertices: v)
+    let r = try #require(MeshCut.cut(m, atZ: 9.3))
+    #expect(MeshRepair.check(r.below).isClean)
+    #expect(MeshRepair.check(r.above).isClean)
+    let total = volume(m)
+    #expect(abs(volume(r.below) + volume(r.above) - total) < abs(total) * 0.001)
+}

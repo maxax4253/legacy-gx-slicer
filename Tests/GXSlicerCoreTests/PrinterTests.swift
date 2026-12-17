@@ -445,3 +445,31 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(p.pending == nil)
     p.disconnect()
 }
+
+@Test func storedNamesAreSentAsTheyAreButOnlyIfSafe() {
+    #expect(VoxelProtocol.isSendableStoredName("cube 20mm.gx"))
+    #expect(VoxelProtocol.isSendableStoredName("Teil (2).G"))
+    #expect(!VoxelProtocol.isSendableStoredName("a.gx\r\n~M104 S300"))
+    #expect(!VoxelProtocol.isSendableStoredName("../a.gx"))
+    #expect(!VoxelProtocol.isSendableStoredName("notes.txt"))
+    #expect(!VoxelProtocol.isSendableStoredName(""))
+}
+
+@MainActor
+@Test func aStoredFileWithSpacesStartsByItsExactName() async throws {
+    let mock = try startMock(heat: 0.1, print: 30)
+    defer { mock.stop() }
+    mock.storeFile(name: "cube 20mm.gx", gx: smallGX)
+    let p = await onlineController(mock)
+    #expect(try await p.storedFiles() == ["cube 20mm.gx"])
+    p.requestStartStored(name: "cube 20mm.gx", seconds: 1200)
+    await p.confirmStartStored("cube 20mm.gx")
+    try await waitUntil("printing", p) { p.status?.state == .printing || p.status?.state == .heating }
+    #expect(mock.commands.contains("M23 0:/user/cube 20mm.gx"))
+    // A name that could smuggle in another command is never offered.
+    p.disconnect()
+    let q = await onlineController(mock)
+    q.requestStartStored(name: "x.gx\n~M104 S300")
+    #expect(q.pending == nil)
+    q.disconnect()
+}

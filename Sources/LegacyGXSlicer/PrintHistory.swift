@@ -39,11 +39,20 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var grams: Double?
     /// The settings it was sliced with, when this app sliced it.
     var settings: PrintSettings?
+    /// Models that had settings of their own, by name.
+    var modelSettings: [ModelSettingsRecord]?
     /// The stored copy of the .gx, in the history folder. nil once cleared to save space, or
     /// for files already on the printer.
     var fileName: String?
 
     var duration: TimeInterval? { ended.map { $0.timeIntervalSince(started) } }
+}
+
+/// One model's own settings in a past print.
+struct ModelSettingsRecord: Codable, Equatable {
+    var name: String
+    var overrides: ModelOverrides
+    var supports: Bool?
 }
 
 /// Keeps the history in Application Support/Legacy GX Slicer.

@@ -310,6 +310,15 @@ public final class VoxelClient: Sendable {
         try await session { c in _ = try c.command("M23 0:/user/\(name)") }
     }
 
+    /// Starts a file that's already stored on the printer, by its exact name as the printer
+    /// listed it (files stored by other programs may have spaces or other characters).
+    func start(storedName: String) async throws {
+        guard VoxelProtocol.isSendableStoredName(storedName) else {
+            throw PrinterError.unsafe("“\(storedName)” isn't a file name the printer can be sent")
+        }
+        try await session { c in _ = try c.command("M23 0:/user/\(storedName)") }
+    }
+
     /// Resume reheats and moves the head.
     func resume() async throws { try await session { c in _ = try c.command("M24") } }
 

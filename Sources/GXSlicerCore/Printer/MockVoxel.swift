@@ -136,6 +136,11 @@ public final class MockVoxel: @unchecked Sendable {
         }
     }
 
+    /// Stores a file without printing it, as another program (FlashPrint) might have.
+    public func storeFile(name: String, gx: Data) {
+        lock.withLock { stored[name] = gx }
+    }
+
     /// Stores a file and starts it, as if someone pressed Print on the printer's own screen.
     public func startFromPrinterScreen(name: String, gx: Data) {
         lock.withLock {

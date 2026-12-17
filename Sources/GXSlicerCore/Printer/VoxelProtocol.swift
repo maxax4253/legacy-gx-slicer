@@ -46,6 +46,15 @@ public enum VoxelProtocol {
     }
 
     /// Only letters, digits, dot, dash and underscore, like voxel_app.py.
+    /// A stored file's name can go in an M23 command as it is: no line breaks, no "~" (which
+    /// starts a command), no folders, and a print file's ending.
+    public static func isSendableStoredName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return !name.isEmpty && name.count <= 120
+            && !name.contains(where: { $0.isNewline || $0 == "~" || $0 == "/" || $0 == "\\" || ($0.asciiValue.map { $0 < 0x20 } ?? false) })
+            && (lower.hasSuffix(".gx") || lower.hasSuffix(".g") || lower.hasSuffix(".gcode"))
+    }
+
     public static func safeFileName(_ name: String) -> String {
         var s = String(name.map { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) ? $0 : "_" })
         if !s.lowercased().hasSuffix(".gx") { s += ".gx" }

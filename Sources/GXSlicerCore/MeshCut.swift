@@ -207,41 +207,75 @@ public enum MeshCut {
     }
 
     /// Fills a counter-clockwise outline with triangles by cutting off one corner at a time.
+    /// Only dents (and points on a straight line) can block a corner, so only those are checked,
+    /// and only the ones near it, found through a grid: fast even for outlines of many thousand points.
     static func earClip(_ poly: [SIMD2<Float>]) -> [[SIMD2<Float>]] {
-        var idx = Array(poly.indices)
-        var out = [[SIMD2<Float>]]()
-        out.reserveCapacity(poly.count)
-        var k = 0, misses = 0
-        while idx.count > 3 {
-            k %= idx.count
-            let ia = idx[(k + idx.count - 1) % idx.count], ib = idx[k], ic = idx[(k + 1) % idx.count]
-            if misses >= idx.count {
-                // Nothing clean to cut (a slightly broken outline): cut this corner anyway.
-                out.append([poly[ia], poly[ib], poly[ic]])
-                idx.remove(at: k)
-                misses = 0
-                continue
-            }
-            let a = poly[ia], b = poly[ib], c = poly[ic]
-            var ear = cross(b - a, c - b) > 0      // a corner, not a dent
-            if ear {
-                for j in idx where j != ia && j != ib && j != ic {
-                    let q = poly[j]
-                    if q == a || q == b || q == c { continue }     // the bridge's doubled points
-                    if inTriangle(q, a, b, c) { ear = false; break }
+        let n = poly.count
+        guard n >= 3 else { return [] }
+        var prev = (0..<n).map { ($0 + n - 1) % n }, next = (0..<n).map { ($0 + 1) % n }
+        var alive = [Bool](repeating: true, count: n)
+        var dent = [Bool](repeating: false, count: n)
+        func isCorner(_ i: Int) -> Bool { cross(poly[i] - poly[prev[i]], poly[next[i]] - poly[i]) > 0 }
+
+        // Grid of dents.
+        var lo = poly[0], hi = poly[0]
+        for p in poly { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+        let cells = max(1, Int(Double(n).squareRoot() / 2))
+        let size = simd_max((hi - lo) / Float(cells), SIMD2(repeating: 1e-6))
+        func cell(_ p: SIMD2<Float>) -> (Int, Int) {
+            let c = (p - lo) / size
+            return (min(max(Int(c.x), 0), cells - 1), min(max(Int(c.y), 0), cells - 1))
+        }
+        var grid = [[Int]](repeating: [], count: cells * cells)
+        func addDent(_ i: Int) {
+            dent[i] = true
+            let (x, y) = cell(poly[i])
+            grid[y * cells + x].append(i)
+        }
+        for i in 0..<n where !isCorner(i) { addDent(i) }
+
+        func isEar(_ i: Int) -> Bool {
+            guard !dent[i] else { return false }
+            let ia = prev[i], ic = next[i]
+            let a = poly[ia], b = poly[i], c = poly[ic]
+            let (x0, y0) = cell(simd_min(simd_min(a, b), c)), (x1, y1) = cell(simd_max(simd_max(a, b), c))
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    for j in grid[y * cells + x] where alive[j] && dent[j] && j != ia && j != i && j != ic {
+                        let q = poly[j]
+                        if q == a || q == b || q == c { continue }     // the bridge's doubled points
+                        if inTriangle(q, a, b, c) { return false }
+                    }
                 }
             }
-            if ear {
-                out.append([a, b, c])
-                idx.remove(at: k)
-                k = (k + idx.count - 1) % idx.count
+            return true
+        }
+
+        var out = [[SIMD2<Float>]]()
+        out.reserveCapacity(n)
+        var left = n, i = 0, misses = 0
+        while left > 3 {
+            let ear = isEar(i)
+            if ear || misses > left {
+                // (Nothing clean to cut after a full lap means a slightly broken outline: cut anyway.)
+                let ia = prev[i], ic = next[i]
+                out.append([poly[ia], poly[i], poly[ic]])
+                next[ia] = ic
+                prev[ic] = ia
+                alive[i] = false
+                left -= 1
+                for k in [ia, ic] {
+                    let corner = isCorner(k)
+                    if corner { dent[k] = false } else if !dent[k] { addDent(k) }
+                }
+                i = ia
                 misses = 0
             } else {
-                k += 1
+                i = next[i]
                 misses += 1
             }
         }
-        if idx.count == 3 { out.append(idx.map { poly[$0] }) }
+        out.append([poly[prev[i]], poly[i], poly[next[i]]])
         return out.filter { abs(cross($0[1] - $0[0], $0[2] - $0[1])) > 1e-12 }
     }
 }

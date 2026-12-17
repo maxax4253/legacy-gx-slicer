@@ -51,13 +51,14 @@ extension AppState {
         Dictionary(uniqueKeysWithValues: models.compactMap { m in m.placed.overrides.isEmpty ? nil : (m.id, m.placed.overrides) })
     }
 
-    /// Changes one model's own settings. Undoable.
-    func setOverrides(_ id: UUID, _ change: (inout ModelOverrides) -> Void) {
+    /// Changes one model's own settings. Undoable; changes with the same `merging` key in quick
+    /// succession (a slider drag) are one undo step.
+    func setOverrides(_ id: UUID, merging: String? = nil, _ change: (inout ModelOverrides) -> Void) {
         guard let i = models.firstIndex(where: { $0.id == id }) else { return }
         var o = models[i].placed.overrides
         change(&o)
         guard o != models[i].placed.overrides else { return }
-        recordModels()
+        if let merging { recordModels(merging: "\(id)-\(merging)") } else { recordModels() }
         models[i].placed.overrides = o
     }
 
@@ -158,6 +159,9 @@ extension AppState {
             if let s = currentSlice, s.output.gx == gx {
                 e.settings = s.settings
                 e.grams = s.output.grams
+                let own = models.filter { !$0.placed.overrides.isEmpty || $0.placed.supportsOverride != nil }
+                    .map { ModelSettingsRecord(name: $0.name, overrides: $0.placed.overrides, supports: $0.placed.supportsOverride) }
+                e.modelSettings = own.isEmpty ? nil : own
             }
             e.fileName = PrintHistory.store(gx, id: e.id)
         } else if let earlier = history.first(where: { $0.name == name || $0.name + ".gx" == name }) {
@@ -165,6 +169,7 @@ extension AppState {
             e.filamentMM = earlier.filamentMM
             e.grams = earlier.grams
             e.settings = earlier.settings
+            e.modelSettings = earlier.modelSettings
             e.estimate = earlier.estimate
         }
         history.insert(e, at: 0)
@@ -201,11 +206,32 @@ extension AppState {
         printer.requestPrint(name: e.name, gx: gx)
     }
 
-    /// Uses the settings a past print was sliced with.
+    /// Uses the settings a past print was sliced with, including the settings its models had of
+    /// their own, for models on the bed with the same names.
     func useSettings(of e: HistoryEntry) {
         guard let s = e.settings else { return }
         settings = s
         if let p = s.profile, !materialProfiles.contains(where: { $0.id == p.id }) { materialProfiles.append(p) }
+        let records = e.modelSettings ?? []
+        let matches = models.indices.filter { i in records.contains { $0.name == models[i].name } }
+        var missed = Set(records.map(\.name))
+        if !matches.isEmpty || models.contains(where: { !$0.placed.overrides.isEmpty || $0.placed.supportsOverride != nil }) {
+            recordModels()
+        }
+        for i in models.indices {
+            if let r = records.first(where: { $0.name == models[i].name }) {
+                models[i].placed.overrides = r.overrides
+                models[i].placed.supportsOverride = r.supports
+                missed.remove(r.name)
+            } else {
+                models[i].placed.overrides = ModelOverrides()
+                models[i].placed.supportsOverride = nil
+            }
+        }
+        showHistory = false
+        if !missed.isEmpty {
+            errorMessage = "Settings used. Some models in that print had settings of their own (\(missed.sorted().joined(separator: ", "))); open them to use those too."
+        }
     }
 
     func saveHistoryFile(_ e: HistoryEntry) {
@@ -237,8 +263,10 @@ extension AppState {
         }
     }
 
-    /// Prints a file already on the printer (asks first).
+    /// Prints a file already on the printer (asks first). Its time comes from the history, if
+    /// this app printed it before.
     func printStoredFile(_ name: String) {
-        printer.requestStartStored(name: name)
+        let earlier = history.first { $0.name == name || VoxelProtocol.safeFileName($0.name) == name }
+        printer.requestStartStored(name: name, seconds: earlier?.estimate)
     }
 }

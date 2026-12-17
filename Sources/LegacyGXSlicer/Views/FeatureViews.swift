@@ -146,7 +146,7 @@ struct ModelSettingsSection: View {
             if let v = o.infillPercent {
                 HStack {
                     Slider(value: Binding(get: { Double(v) },
-                                          set: { n in state.setOverrides(model.id) { $0.infillPercent = Int(n) } }),
+                                          set: { n in state.setOverrides(model.id, merging: "infill") { $0.infillPercent = Int(n) } }),
                            in: 0...100, step: 5)
                     Text("\(v) %").font(.system(size: 12).monospacedDigit()).frame(width: 40, alignment: .trailing)
                 }
@@ -166,7 +166,7 @@ struct ModelSettingsSection: View {
                 Text("Own walls")
             }
             if let v = o.walls {
-                Stepper("Walls: \(v)", value: Binding(get: { v }, set: { n in state.setOverrides(model.id) { $0.walls = n } }), in: 1...6)
+                Stepper("Walls: \(v)", value: Binding(get: { v }, set: { n in state.setOverrides(model.id, merging: "walls") { $0.walls = n } }), in: 1...6)
             }
             if !o.isEmpty {
                 Button("Use the Bed's Settings") { state.setOverrides(model.id) { $0 = ModelOverrides() } }
@@ -210,7 +210,6 @@ struct CutPanel: View {
                     .help("The cut face is flat, so it sits well on the bed. Upside down suits a top that's flat on top.")
                     Button(state.isCutting ? "Cutting…" : "Cut in Two") { state.cutSelected() }
                         .disabled(state.isCutting)
-                        .keyboardShortcut(.defaultAction)
                     Text("Can be undone with ⌘Z.").font(.caption).foregroundStyle(.tertiary)
                 } else {
                     Text("This model is too thin to cut.").foregroundStyle(.secondary)
@@ -283,9 +282,11 @@ private struct HistoryRow: View {
             }
             Spacer(minLength: 8)
             Button("Print Again") { state.reprint(e) }
-                .disabled(!hasFile || !state.printer.isOnline)
+                .disabled(!hasFile || !state.printerIsFree)
                 .help(!hasFile ? "This print's file is no longer kept"
-                      : state.printer.isOnline ? "Send this exact file to the printer again (asks first)" : "Connect to the printer first")
+                      : !state.printer.isOnline ? "Connect to the printer first"
+                      : state.printerIsFree ? "Send this exact file to the printer again (asks first)"
+                      : "The printer is busy. Wait until it's ready.")
             Menu {
                 Button("Use These Settings") { state.useSettings(of: e) }.disabled(e.settings == nil)
                 Button("Save .gx…") { state.saveHistoryFile(e) }.disabled(!hasFile)
@@ -338,8 +339,8 @@ struct PrinterFilesSection: View {
                                     Text(f).font(.caption).lineLimit(1).truncationMode(.middle)
                                     Spacer(minLength: 6)
                                     Button("Print") { state.printStoredFile(f) }
-                                        .disabled(!state.canStartStored)
-                                        .help(state.canStartStored ? "Print it from the printer's storage, without sending it again (asks first)"
+                                        .disabled(!state.printerIsFree)
+                                        .help(state.printerIsFree ? "Print it from the printer's storage, without sending it again (asks first)"
                                               : "The printer must be connected and ready")
                                 }
                             }
@@ -355,7 +356,7 @@ struct PrinterFilesSection: View {
 }
 
 extension AppState {
-    var canStartStored: Bool {
+    var printerIsFree: Bool {
         guard printer.isOnline, printer.activity == .idle else { return false }
         return printer.status?.state == .ready || printer.status?.state == .completed
     }

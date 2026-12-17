@@ -206,6 +206,8 @@ final class AppState {
     private var undoStack: [UndoStep] = []
     private var redoStack: [UndoStep] = []
     private var dragStart: ModelTransform?
+    /// The last change that may be merged with the next (a slider being dragged).
+    private var lastMergeable: (key: String, at: Date)?
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
@@ -361,6 +363,18 @@ final class AppState {
         undoStack.append(.models(models, selected: selectedID))
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack = []
+        lastMergeable = nil
+    }
+
+    /// Like `recordModels`, but changes to the same thing in quick succession (dragging a slider)
+    /// make one undo step, not one per tick.
+    func recordModels(merging key: String) {
+        if let m = lastMergeable, m.key == key, Date().timeIntervalSince(m.at) < 1.5 {
+            lastMergeable = (key, Date())
+            return
+        }
+        recordModels()
+        lastMergeable = (key, Date())
     }
 
 
@@ -433,11 +447,13 @@ final class AppState {
     }
 
     func undo() {
+        lastMergeable = nil
         guard let step = undoStack.popLast() else { return }
         redoStack.append(apply(step))
     }
 
     func redo() {
+        lastMergeable = nil
         guard let step = redoStack.popLast() else { return }
         undoStack.append(apply(step))
     }

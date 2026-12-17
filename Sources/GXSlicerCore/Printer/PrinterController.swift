@@ -127,6 +127,8 @@ public final class PrinterController {
     }
     /// Print time from the .gx header of the file Legacy GX Slicer just started.
     private var startedEstimate: (name: String, seconds: Int)?
+    /// Print time of a stored file about to be started, when known.
+    private var storedEstimate: Int?
     private var cancelRequested = false
 
     private var client: VoxelClient?
@@ -397,8 +399,13 @@ public final class PrinterController {
     }
 
     /// Asks the user to confirm printing a file that's already stored on the printer.
-    public func requestStartStored(name: String) {
+    public func requestStartStored(name: String, seconds: Int? = nil) {
         guard isOnline else { message = "Connect to the printer first."; return }
+        guard VoxelProtocol.isSendableStoredName(name) else {
+            message = "“\(name)” can't be started from Legacy GX Slicer. Start it from the printer's screen."
+            return
+        }
+        storedEstimate = seconds
         if let s = status, s.state != .ready, s.state != .completed {
             message = "The printer is \(s.state.title.lowercased()). Wait until it's ready."
             return
@@ -426,11 +433,11 @@ public final class PrinterController {
                 return
             }
             lastFileName = name
-            startedEstimate = nil
-            try await c.start(name: name)
+            startedEstimate = storedEstimate.map { (name, $0) }
+            try await c.start(storedName: name)
             await refresh()
             message = nil
-            onStarted?(name, nil, nil)
+            onStarted?(name, nil, storedEstimate)
         } catch {
             message = "Couldn't start \(name). \(error.localizedDescription)"
         }

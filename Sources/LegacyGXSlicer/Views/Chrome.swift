@@ -331,7 +331,7 @@ struct ModelActions: View {
         Button("Repair Mesh") { state.repairModel(id) }
         Button("Cut…") { state.select(model: id); state.tool = .cut; state.prepareCut(); state.panelOpen = true }
         SupportsChoice(id: id)
-        if state.models.count > 1 {
+        if state.models.count > 1 || state.models.first(where: { $0.id == id })?.placed.overrides.isEmpty == false {
             Button("Print Settings for This Model…") { state.select(model: id); state.tool = .settings; state.panelOpen = true }
         }
         Divider()

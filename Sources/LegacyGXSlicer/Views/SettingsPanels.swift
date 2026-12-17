@@ -51,7 +51,8 @@ struct PrintSettingsPanel: View {
                 .labelsHidden()
             }
 
-            if let m = state.model, state.models.count > 1 {
+            // Shown with several models, or whenever a model still has settings of its own.
+            if let m = state.model, state.models.count > 1 || !m.placed.overrides.isEmpty {
                 Section("Only for \(m.name)") {
                     ModelSettingsSection(model: m)
                     Text("Other models use the settings above. Pick a model on the bed to give it its own.")
@@ -97,7 +98,7 @@ struct SupportsPanel: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if state.models.count > 1 {
+            if state.models.count > 1 || state.models.contains(where: { $0.placed.supportsOverride != nil }) {
                 Divider()
                 Text("Per model").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 ForEach(state.models) { m in
