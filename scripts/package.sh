@@ -44,6 +44,7 @@ mkdir -p $stage/Licences
 cp -R $app $stage/
 ln -s /Applications $stage/Applications
 cp licenses/*.txt $stage/Licences/
+cp LICENSE "$stage/Licences/Legacy GX Slicer (MIT).txt"
 cat > "$stage/Read Me.txt" <<TXT
 Legacy GX Slicer $version – slicing and printing for the Monoprice Voxel
 
