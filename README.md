@@ -15,6 +15,7 @@
   <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
   <img alt="Engine" src="https://img.shields.io/badge/engine-CuraEngine%205.14.1-1f6feb">
   <img alt="Status" src="https://img.shields.io/badge/status-early%20days-orange">
+  <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue">
 </p>
 
 <p align="center">
@@ -63,7 +64,7 @@ It's called **Legacy GX Slicer** because that's exactly what it is: modern softw
 - **Repair** holes, flipped faces and other common STL faults
 
 **Slicing**
-- Quality presets, PLA or PETG, infill pattern and density, walls, skirt, brim or raft
+- Quality presets, PLA or PETG, infill pattern and density, walls, **print speed**, skirt, brim or raft
 - **Filament profiles**: save your own temperatures, fan and speed for each brand
 - **Settings per model**: its own infill, pattern, walls and supports
 - **Supports**, normal or tree. Overhangs show up in red, and the app suggests supports when they need it
@@ -73,11 +74,14 @@ It's called **Legacy GX Slicer** because that's exactly what it is: modern softw
 **Printing**
 - **Finds your printer on Wi-Fi automatically**, no need to type an IP (though you still can)
 - Send, start, pause, resume and cancel, with live temperatures and progress
-- **Camera view**, snapshots, and an automatic **timelapse** video of every print
+- **Change the speed mid-print** (50–150 %) from the status bar
+- Reconnects by itself, finds the printer again if the router gives it a new address, and
+  shows a running print's progress when you reopen the app
+- **Camera view** (found automatically), snapshots, and an optional **timelapse** video of each print
 - **Print history**: every print with its settings, and **Print Again** for the latest 30
 - **Files on the printer**: list them and reprint one without sending it again
 - Mac notifications when a print finishes, and a menu-bar icon showing progress and the camera
-- A built-in **simulated printer**, so you can try everything without one
+- A printer log (Help › Show Printer Log) for when something goes wrong
 
 ## Safety first
 
@@ -91,9 +95,9 @@ A slicer for a hot machine should be careful. Legacy GX Slicer:
 ## Status
 
 Early days. Slicing, the preview and the whole printer workflow are tested against the built-in
-simulated printer, and there are 79 automated tests. Testing on my real Voxel is in progress: the
-plan is in [`docs/real-printer-checklist.md`](docs/real-printer-checklist.md). Pause, resume and
-cancel haven't run on real hardware yet.
+simulated printer, and there are 120 automated tests. I print with it on my own Voxel every day;
+the remaining real-printer checks are in [`docs/real-printer-checklist.md`](docs/real-printer-checklist.md).
+Pause, resume, cancel and the mid-print speed change haven't run on real hardware yet.
 
 Other Flashforge-family printers that take `.gx` files might work, but right now only the Voxel's
 settings are built in.
@@ -146,6 +150,9 @@ swift build --product gxtool
 .build/debug/gxtool mock 8899 samples/cube_20mm.gx           # simulated Voxel on 127.0.0.1
 ```
 
+The app has a simulated printer too, for development: open it with
+`open "build/Legacy GX Slicer.app" --args -developerMode YES` and tick **Simulated printer** in Connect.
+
 ### Layout
 
 - `Sources/GXSlicerCore`: everything without a window. Model files, mesh maths, placement and
@@ -176,6 +183,7 @@ Coordinates: the printer's origin is the centre of the bed (X and Y from −75 t
 
 ## Licences and credits
 
+- Legacy GX Slicer's own code is under the [MIT licence](LICENSE).
 - Slicing by **CuraEngine** © UltiMaker, AGPL-3.0, shipped unmodified. Source:
   [Ultimaker/CuraEngine@5.14.1](https://github.com/Ultimaker/CuraEngine/tree/5.14.1).
   The full licence texts for it and its libraries are in [`licenses/`](licenses/).
