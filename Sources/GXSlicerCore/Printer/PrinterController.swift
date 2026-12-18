@@ -135,6 +135,16 @@ public final class PrinterController {
     private var pollTask: Task<Void, Never>?
     private var uploadTask: Task<Void, Never>?
     private var failures = 0
+    /// Nothing that looks like this printer is at its address: something else answered there,
+    /// or nothing did. The app then looks for the printer elsewhere on the network.
+    public private(set) var addressLooksWrong = false
+    private func noteFailure(_ error: Error) {
+        switch error as? PrinterError {
+        case .wrongDevice: addressLooksWrong = true
+        case .unreachable: addressLooksWrong = failures >= 3 || link != .online
+        default: addressLooksWrong = false
+        }
+    }
     public var pollInterval: Duration = .seconds(2)
 
     public init() {}
@@ -160,11 +170,13 @@ public final class PrinterController {
             update(s)
             link = .online
             failures = 0
+            addressLooksWrong = false
             machine = try? await c.machineInfo()
             guard client === c else { return }
             startPolling()
         } catch {
             message = error.localizedDescription
+            noteFailure(error)
             if case .badAddress = error as? PrinterError { client = nil; link = .off; return }
             link = .lost(error.localizedDescription)
             isBusy = error as? PrinterError == .busy
@@ -198,6 +210,7 @@ public final class PrinterController {
 
     public func disconnect() {
         if client != nil { PrinterLog.write("Disconnecting") }
+        addressLooksWrong = false
         pollTask?.cancel()
         pollTask = nil
         uploadTask?.cancel()
@@ -233,6 +246,7 @@ public final class PrinterController {
             guard client === c else { return }
             update(s)
             failures = 0
+            addressLooksWrong = false
             isBusy = false
             isWatchOnly = false
             if link != .online {
@@ -243,6 +257,8 @@ public final class PrinterController {
         } catch {
             guard client === c else { return }
             failures += 1
+            noteFailure(error)
+            if case .wrongDevice = error as? PrinterError { message = error.localizedDescription }
             if error as? PrinterError == .busy {
                 // Definite answer, not a dropped packet: say so straight away.
                 isBusy = true

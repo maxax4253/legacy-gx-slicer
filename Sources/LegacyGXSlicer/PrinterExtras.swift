@@ -46,29 +46,61 @@ extension AppState {
         Task {
             await printer.connect(host: printerIP)
             checkForCamera()          // the camera has its own port: it works even if control doesn't
-            if printer.isOnline {
-                if let name = printer.machine?.displayName { rememberedPrinterName = name }
-                return
-            }
-            isSearchingPrinters = true
-            let found = await PrinterDiscovery.search(skipAsking: [printerIP])
-            isSearchingPrinters = false
-            searchedOnce = true
-            var named = found
-            for i in named.indices where named[i].host == printerIP && named[i].name == nil {
-                named[i].name = rememberedPrinterName
-            }
-            foundPrinters = named
-            let match = named.first { $0.name != nil && $0.name == rememberedPrinterName }
-                ?? (named.count == 1 ? named.first : nil)
-            if let match, match.host != printerIP {
-                connect(to: match)
+            if printer.isOnline, let name = printer.machine?.displayName { rememberedPrinterName = name }
+            keepLookingForPrinter()
+        }
+    }
+
+    /// While the saved address leads nowhere (or to some other device), searches the network for
+    /// the printer every so often and switches to it once found. Searching only asks devices that
+    /// answer on the printer's port for their name; it never controls anything.
+    func keepLookingForPrinter() {
+        findPrinterTask?.cancel()
+        findPrinterTask = Task { [weak self] in
+            var pause: Duration = .seconds(3)
+            while !Task.isCancelled {
+                guard let self, !self.useSimulatedPrinter, self.remembersPrinter else { return }
+                if self.printer.link != .off, !self.printer.isOnline, self.printer.addressLooksWrong,
+                   !self.isSearchingPrinters, await self.findMovedPrinter() {
+                    pause = .seconds(3)
+                } else if !self.printer.isOnline, self.printer.addressLooksWrong {
+                    pause = min(pause * 2, .seconds(60))
+                } else {
+                    pause = .seconds(5)
+                }
+                try? await Task.sleep(for: pause)
             }
         }
     }
 
+    /// One search; true if the printer was found at a new address and the app switched to it.
+    private func findMovedPrinter() async -> Bool {
+        let old = printerIP
+        isSearchingPrinters = true
+        PrinterLog.write("Looking for \(rememberedPrinterName ?? "the printer") on the network (\(old) doesn't lead to it)")
+        let found = await PrinterDiscovery.search(skipAsking: [old])
+        isSearchingPrinters = false
+        searchedOnce = true
+        guard !Task.isCancelled, printerIP == old, !printer.isOnline else { return false }
+        let elsewhere = found.filter { $0.host != old }
+        foundPrinters = found
+        // Its saved name first. Otherwise the one printer around, if it has no other name (a
+        // printer busy with another program can't say its name).
+        let match = elsewhere.first { $0.name != nil && $0.name == rememberedPrinterName }
+            ?? (elsewhere.count == 1 && (elsewhere[0].name == nil || rememberedPrinterName == nil) ? elsewhere.first : nil)
+        guard let match else {
+            PrinterLog.write("Not found yet (\(found.count) printer(s) answered)")
+            return false
+        }
+        PrinterLog.write("Found it at \(match.host); switching from \(old)")
+        connect(to: match)
+        return true
+    }
+
     /// Stop reconnecting at launch and drop the saved printer.
     func forgetPrinter() {
+        findPrinterTask?.cancel()
+        findPrinterTask = nil
         printer.disconnect()
         remembersPrinter = false
         rememberedPrinterName = nil
@@ -117,6 +149,7 @@ extension AppState {
             if let name = found.name { rememberedPrinterName = name }
         }
         connectPrinter()
+        if findPrinterTask == nil { keepLookingForPrinter() }
     }
 
     /// "Add by IP address": checks a printer answers there, then connects.

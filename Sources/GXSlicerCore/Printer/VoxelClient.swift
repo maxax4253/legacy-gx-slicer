@@ -13,6 +13,9 @@ public enum PrinterError: Error, LocalizedError, Equatable {
     case cancelled
     /// M601 answered "Control failed": another program has the printer.
     case busy
+    /// Something answered at the address but turned the connection down: a different device
+    /// has that address now (routers hand addresses out again), or the printer is still starting.
+    case wrongDevice(String)
 
     public var errorDescription: String? {
         switch self {
@@ -25,6 +28,7 @@ public enum PrinterError: Error, LocalizedError, Equatable {
         case .unsafe(let why): "Not sent: \(why)"
         case .notReady(let why): why
         case .cancelled: "Cancelled."
+        case .wrongDevice(let a): "Something else is at \(a) now, so the printer has probably been given a new address. Legacy GX Slicer is looking for it on the network."
         case .busy: "The printer isn't taking connections right now (it says another program has control). Legacy GX Slicer keeps trying and switches to live status by itself."
         }
     }
@@ -57,6 +61,7 @@ final class VoxelConnection {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
             }
         }
+        if r != 0 && errno == ECONNREFUSED { throw PrinterError.wrongDevice(host) }
         if r != 0 && errno != EINPROGRESS {
             let why = String(cString: strerror(errno))
             throw PrinterError.unreachable("\(host):\(port) (\(why))")
@@ -66,6 +71,7 @@ final class VoxelConnection {
         var err: Int32 = 0
         var len = socklen_t(MemoryLayout<Int32>.size)
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+        if ready > 0 && err == ECONNREFUSED { throw PrinterError.wrongDevice(host) }
         if ready <= 0 || err != 0 {
             let why = ready <= 0 ? "no answer from \(host):\(port)" : "\(host):\(port) (\(String(cString: strerror(err))))"
             throw PrinterError.unreachable(why + ". Check the printer is on and on the same Wi-Fi.")

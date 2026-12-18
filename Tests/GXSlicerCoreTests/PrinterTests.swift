@@ -492,3 +492,27 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(q.isOnline)
     q.disconnect()
 }
+
+@MainActor
+@Test func anotherDeviceAtTheAddressIsToldApart() async throws {
+    // Nothing listens on this port: the Mac turns the connection down, as a phone that has been
+    // given the printer's old address would.
+    let mock = try startMock()
+    let port = mock.port
+    mock.stop()
+    let p = PrinterController()
+    await p.connect(host: "127.0.0.1", port: port)
+    #expect(!p.isOnline)
+    #expect(p.addressLooksWrong)
+    #expect(p.message?.contains("new address") == true)
+    p.disconnect()
+    #expect(!p.addressLooksWrong)
+    // A printer that answers "busy" is the right device.
+    let busy = try startMock()
+    defer { busy.stop() }
+    busy.controlHeldElsewhere = true
+    let q = PrinterController()
+    await q.connect(host: "127.0.0.1", port: busy.port)
+    #expect(!q.addressLooksWrong)
+    q.disconnect()
+}

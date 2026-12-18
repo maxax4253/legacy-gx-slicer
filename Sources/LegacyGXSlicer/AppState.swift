@@ -159,6 +159,8 @@ final class AppState {
     // Finding printers
     var foundPrinters: [FoundPrinter] = []
     var isSearchingPrinters = false
+    /// Looks for the saved printer while its address doesn't lead to it.
+    var findPrinterTask: Task<Void, Never>?
     var searchedOnce = false
 
     // Camera
@@ -733,7 +735,11 @@ extension AppState {
         }
     }
 
-    func disconnectPrinter() { printer.disconnect() }
+    func disconnectPrinter() {
+        findPrinterTask?.cancel()
+        findPrinterTask = nil
+        printer.disconnect()
+    }
 
     var printerAddressLabel: String {
         if useSimulatedPrinter { return "Simulated printer" }
