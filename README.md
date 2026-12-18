@@ -19,6 +19,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/maxax4253/legacy-gx-slicer/releases/latest"><img alt="Download for Mac" src="https://img.shields.io/badge/Download%20for%20Mac-.dmg-1f6feb?style=for-the-badge&logo=apple&logoColor=white" height="44"></a>
+</p>
+
+<p align="center">
   <img src="docs/images/app-preview.jpg" width="820" alt="Legacy GX Slicer showing a layer preview of three models on the Voxel's bed">
 </p>
 
@@ -104,9 +108,15 @@ settings are built in.
 
 ## Getting it
 
-There's no download yet. The app isn't notarized by Apple, so for now you build it yourself.
-Doing that needs a Mac with Apple silicon, macOS 15 or later and the Xcode Command Line Tools
-(`xcode-select --install`). Full Xcode isn't needed.
+**[Download the latest release](https://github.com/maxax4253/legacy-gx-slicer/releases/latest)**: open the `.dmg` and drag
+Legacy GX Slicer onto Applications. It needs a Mac with Apple silicon and macOS 15 or later.
+
+The app isn't notarized by Apple yet, so macOS refuses to open it the first time. Go to
+**System Settings › Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
+
+### Building it yourself
+
+You need the Xcode Command Line Tools (`xcode-select --install`). Full Xcode isn't needed.
 
 ```bash
 git clone https://github.com/maxax4253/legacy-gx-slicer.git
