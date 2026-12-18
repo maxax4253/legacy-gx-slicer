@@ -89,3 +89,9 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
 `swift build --product gxtool && .build/debug/gxtool mock 8899 samples/cube_20mm.gx` runs a
 simulated Voxel on 127.0.0.1:8899, already printing that file, and prints every command it
 receives. Point Legacy GX Slicer at IP 127.0.0.1 to watch a full session.
+
+## G. Print speed during a print
+
+- [ ] During a print, click the gauge button in the bottom bar and set 120 %. The head should visibly move faster, and the printer log (Help › Show Printer Log) should say "Speed set to 120 %".
+- [ ] If the app says the printer didn't accept it, copy the "Speed change refused" line from the printer log: the Voxel's firmware may not support M220.
+- [ ] Set it back to Normal (100 %).
