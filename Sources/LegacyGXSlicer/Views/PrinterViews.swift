@@ -112,9 +112,11 @@ struct ConnectPanel: View {
             Divider()
 
             HStack {
-                Toggle("Simulated printer", isOn: $state.useSimulatedPrinter)
-                    .toggleStyle(.checkbox)
-                    .help("A pretend Voxel inside Legacy GX Slicer, for trying everything without a printer. Nothing is sent anywhere.")
+                if state.developerMode {
+                    Toggle("Simulated printer", isOn: $state.useSimulatedPrinter)
+                        .toggleStyle(.checkbox)
+                        .help("Development only: a pretend Voxel inside Legacy GX Slicer. Nothing is sent anywhere.")
+                }
                 Spacer()
                 if printer.link != .off {
                     Button("Disconnect") { state.disconnectPrinter() }

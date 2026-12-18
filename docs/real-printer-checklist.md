@@ -50,8 +50,8 @@ Before you start: printer on, bed clear, PLA loaded, and you're next to it.
     ports 8080, 80, 8081 and 8000 (never 8899, the control port). If it says no camera answered,
     check whether FlashPrint shows a camera picture for this printer at all.
 14. During a print with Timelapse ticked: after it ends, is there a video in Movies › Legacy GX Slicer?
-15. Close the Legacy GX Slicer window during a print: the printer icon with the percentage should stay
-    in the menu bar, and a notification should appear when the print finishes.
+15. Close the Legacy GX Slicer window during a print: the app quits. Reopen it: it should reconnect
+    within a few seconds and show the print's progress (not "busy with another program").
 
 ## Found on the real Voxel (2026-12-15)
 

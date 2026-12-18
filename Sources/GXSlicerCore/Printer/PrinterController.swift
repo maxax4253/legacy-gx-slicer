@@ -147,6 +147,7 @@ public final class PrinterController {
     public func connect(host: String, port: UInt16 = VoxelProtocol.port) async {
         disconnect()
         let host = host.trimmingCharacters(in: .whitespaces)
+        PrinterLog.write("Connecting to \(host):\(port)")
         do {
             let c = try VoxelClient(host: host, port: port)
             client = c
@@ -178,21 +179,25 @@ public final class PrinterController {
 
     /// For quitting without freezing the window: stops now and returns a wait, to run off the
     /// main thread, that ends once the conversation in progress has given control back.
-    public func stopForQuit(timeout: TimeInterval = 20) -> @Sendable () -> Void {
-        let c = client
+    /// Waits on the printer's own queue, so it also covers a conversation started for a client
+    /// that's already been replaced or dropped.
+    public func stopForQuit(timeout: TimeInterval = 40) -> @Sendable () -> Void {
+        let host = client?.host ?? host, port = client?.port ?? port
         disconnect()
-        return { c?.waitUntilIdle(timeout: timeout) }
+        return {
+            guard let host, VoxelClient.isIPv4(host) else { return }
+            VoxelClient.waitUntilIdle(host: host, port: port, timeout: timeout)
+        }
     }
 
     /// For quitting: stops, then waits for a conversation in progress to end properly (with
     /// M602), so the printer isn't left thinking a vanished program still controls it.
-    public func shutDown(timeout: TimeInterval = 20) {
-        let c = client
-        disconnect()
-        c?.waitUntilIdle(timeout: timeout)
+    public func shutDown(timeout: TimeInterval = 40) {
+        stopForQuit(timeout: timeout)()
     }
 
     public func disconnect() {
+        if client != nil { PrinterLog.write("Disconnecting") }
         pollTask?.cancel()
         pollTask = nil
         uploadTask?.cancel()
@@ -499,6 +504,7 @@ public final class PrinterController {
                 }
                 self.activity = .sending("Starting…")
                 self.startedEstimate = (request.name, request.printSeconds)
+                PrinterLog.write("Starting \(request.name)")
                 try await c.start(name: request.name)
                 await self.refresh()
                 self.message = nil

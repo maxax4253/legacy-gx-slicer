@@ -87,9 +87,16 @@ final class VoxelConnection {
     /// Gives control back (M602) and waits for the printer to confirm, with time to spare.
     /// A connection closed before the printer has read M602 can leave the Voxel locked until
     /// it's restarted, so this never hurries, even when the conversation used short timeouts.
-    func releaseControl() {
+    @discardableResult
+    func releaseControl() -> Bool {
         setTimeout(VoxelConnection.releaseTimeout)
-        _ = try? command("M602")
+        do {
+            _ = try command("M602")
+            return true
+        } catch {
+            PrinterLog.write("  M602 not confirmed: \(error.localizedDescription)")
+            return false
+        }
     }
     static let releaseTimeout: TimeInterval = 12
 
@@ -333,6 +340,12 @@ public final class VoxelClient: Sendable {
         return done.wait(timeout: .now() + 0.05) == .timedOut
     }
 
+    public static func waitUntilIdle(host: String, port: UInt16 = VoxelProtocol.port, timeout: TimeInterval) {
+        let done = DispatchSemaphore(value: 0)
+        queue(host: host, port: port).async { done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
+
     public func waitUntilIdle(timeout: TimeInterval) {
         let done = DispatchSemaphore(value: 0)
         queue.async { done.signal() }
@@ -346,17 +359,35 @@ public final class VoxelClient: Sendable {
         return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 cont.resume(with: Result {
-                    let c = try VoxelConnection(host: host, port: port, ioTimeout: 15)
+                    let c: VoxelConnection
+                    do {
+                        c = try VoxelConnection(host: host, port: port, ioTimeout: 15)
+                    } catch {
+                        PrinterLog.write("\(host): can't connect: \(error.localizedDescription)")
+                        throw error
+                    }
                     do {
                         try c.command("M601 S1")
                     } catch PrinterError.busy {
+                        PrinterLog.write("\(host): M601 refused: Control failed (busy)")
                         throw PrinterError.busy          // someone else's control: leave it alone
                     } catch {
+                        PrinterLog.write("\(host): M601 failed: \(error.localizedDescription)")
                         c.releaseControl()               // a late answer may still have given us control
                         throw error
                     }
-                    defer { c.releaseControl() }
-                    return try body(c)
+                    let started = Date()
+                    defer {
+                        let ok = c.releaseControl()
+                        let took = Date().timeIntervalSince(started)
+                        if !ok || took > 5 { PrinterLog.write("\(host): session \(String(format: "%.1f", took)) s, released: \(ok)") }
+                    }
+                    do {
+                        return try body(c)
+                    } catch {
+                        PrinterLog.write("\(host): command failed: \(error.localizedDescription)")
+                        throw error
+                    }
                 })
             }
         }

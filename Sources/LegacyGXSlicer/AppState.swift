@@ -132,14 +132,27 @@ final class AppState {
         ?? (UserDefaults.standard.string(forKey: "printerIP") != nil) {   // connected before this setting existed
         didSet { UserDefaults.standard.set(remembersPrinter, forKey: "rememberPrinter") }
     }
-    /// Use the built-in pretend printer instead of a real one.
-    var useSimulatedPrinter: Bool = UserDefaults.standard.bool(forKey: "useSimulatedPrinter") {
+    /// For development only: shows the simulated printer option. Turned on by opening the app
+    /// with `--args -developerMode YES`; normal copies never show or use the simulated printer.
+    let developerMode = UserDefaults.standard.bool(forKey: "developerMode")
+            || UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)["useSimulatedPrinter"] != nil
+    /// Use the built-in pretend printer instead of a real one (development only).
+    var useSimulatedPrinter: Bool = AppState.startsSimulated {
         didSet {
             UserDefaults.standard.set(useSimulatedPrinter, forKey: "useSimulatedPrinter")
             if oldValue != useSimulatedPrinter { printer.disconnect() }
         }
     }
     var mock: MockVoxel?
+    /// A copy that was left on the simulated printer by an older version goes back to the real one.
+    private static var startsSimulated: Bool {
+        let d = UserDefaults.standard
+        let dev = d.bool(forKey: "developerMode") || d.volatileDomain(forName: UserDefaults.argumentDomain)["useSimulatedPrinter"] != nil
+        if !dev, d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?["useSimulatedPrinter"] as? Bool == true {
+            d.removeObject(forKey: "useSimulatedPrinter")
+        }
+        return dev && d.bool(forKey: "useSimulatedPrinter")
+    }
     /// The simulated printer's discovery answer and camera.
     var mockPeripherals: MockPeripherals?
 

@@ -473,3 +473,22 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(q.pending == nil)
     q.disconnect()
 }
+
+@MainActor
+@Test func quittingMidConversationLeavesThePrinterFree() async throws {
+    let mock = try startMock(heat: 0.1, print: 30)
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    mock.replyDelay = 0.4                       // a slow, busy printer
+    let reading = Task { await p.refresh() }    // a status check is under way...
+    try await Task.sleep(for: .milliseconds(150))
+    let wait = p.stopForQuit(timeout: 10)       // ...when the app quits
+    await Task.detached { wait() }.value
+    _ = await reading.value
+    #expect(!mock.controlHeldElsewhere)
+    // The next copy of the app gets control straight away.
+    mock.replyDelay = 0
+    let q = await onlineController(mock)
+    #expect(q.isOnline)
+    q.disconnect()
+}

@@ -18,6 +18,7 @@ struct LegacyGXSlicerApp: App {
                 .frame(minWidth: 900, minHeight: 620)
                 .preferredColorScheme(appearance.scheme)
                 .onAppear {
+                    guard !AppDelegate.isDuplicate else { return }
                     delegate.state = state
                     state.watchPrinter()
                 }
@@ -34,6 +35,10 @@ struct LegacyGXSlicerApp: App {
                 Link("CuraEngine Licence (AGPL-3.0)", destination: URL(string: "https://www.gnu.org/licenses/agpl-3.0.html")!)
                 Divider()
                 Button("Third-Party Licences") { AboutPanel.showLicences() }
+                Divider()
+                Button("Show Printer Log") {
+                    if let url = PrinterLog.file { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open Model…") { state.showFileImporter = true }
@@ -158,18 +163,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// "kill" and logging out send SIGTERM, which would end the app mid-conversation with the
     /// printer. Turn it into a normal quit so the conversation finishes first.
+    /// Set when another copy of the app was already running: this one hands over and quits
+    /// without ever talking to the printer (two copies would fight over its one control slot).
+    nonisolated(unsafe) static var isDuplicate = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0.processIdentifier != me && !$0.isTerminated }
+        if let other = others.first {
+            AppDelegate.isDuplicate = true
+            other.activate()
+            DispatchQueue.main.async { exit(0) }
+            return
+        }
+        if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            PrinterLog.use(support.appendingPathComponent("Legacy GX Slicer/printer-log.txt"))
+        }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        PrinterLog.write("App opened (version \(version), process \(me))")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { NSApp.terminate(nil) }
+        // Not straight from this handler: it runs on the main queue, which then stays blocked
+        // while quitting waits, so the "you may quit now" reply below would never arrive.
+        source.setEventHandler { RunLoop.main.perform(inModes: [.common, .modalPanel]) { NSApp.terminate(nil) } }
         source.resume()
         termSignal = source
     }
 
-    /// Closing the window quits, unless a print is running: then Legacy GX Slicer stays in the menu bar.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        MainActor.assumeIsolated { !(state?.printer.status?.state.isActive ?? false) }
-    }
+    /// Closing the window quits, also during a print: the app lets go of the printer properly,
+    /// and reopening it shows the print again. (Staying hidden in the menu bar meant a second
+    /// copy, opened later, found the printer taken by the hidden one.)
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     private var quitting = false
 
@@ -179,11 +207,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             guard let state, !quitting else { return .terminateNow }
             quitting = true
+            PrinterLog.write("Quitting: letting go of the printer")
             state.stopCamera()
             let wait = state.printer.stopForQuit()
             DispatchQueue.global().async {
+                let t = Date()
                 wait()
-                DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+                PrinterLog.write("Quit after \(String(format: "%.1f", Date().timeIntervalSince(t))) s waiting for the printer")
+                // The run loop, not the main queue: while quitting waits, AppKit runs the loop in
+                // its modal mode, and the main queue may be stuck behind the call that started it.
+                RunLoop.main.perform(inModes: [.common, .modalPanel]) { NSApp.reply(toApplicationShouldTerminate: true) }
             }
             return .terminateLater
         }
