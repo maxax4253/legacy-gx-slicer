@@ -22,6 +22,9 @@ private func acting(_ log: [String]) -> [String] {
 }
 
 private func startMock(heat: Double = 0.3, print: Double = 1.0) throws -> MockVoxel {
+    // Shorter than in the app, so the tests stay quick (the same for every test).
+    VoxelClient.gap = 0.3
+    VoxelClient.busyRetryDelay = 0.3
     let m = MockVoxel()
     m.timing = .init(heatSeconds: heat, printSeconds: print)
     try m.start()
@@ -575,4 +578,26 @@ private final class ProgressLog: @unchecked Sendable {
     // Settings saved before the speed setting existed still load.
     let old = #"{"quality":"standard","material":"pla","infillPercent":15,"infillPattern":"grid","walls":2,"supports":"none","supportsFromBedOnly":true,"adhesion":"skirt"}"#
     #expect((try? JSONDecoder().decode(PrintSettings.self, from: Data(old.utf8)))?.printSpeed == 60)
+}
+
+@Test func aPrinterStillSettlingAfterTheLastConversationIsNotBusy() async throws {
+    // The Voxel says "Control failed" for a moment after each M602. The next conversation must
+    // wait and ask again, not report another program and drop the connection.
+    let mock = try startMock()
+    defer { mock.stop() }
+    let c = try VoxelClient(host: "127.0.0.1", port: mock.port)
+    _ = try await c.status()
+    mock.refuseNextControl = 1
+    _ = try await c.status()                     // refused once, then answered
+    #expect(mock.commands.filter { $0 == "M601 S1" }.count == 3)
+    #expect(!mock.controlHeldElsewhere)
+    // Refused again on the second try: then it really is someone else's, and is reported so.
+    mock.refuseNextControl = 2
+    await #expect(throws: PrinterError.busy) { try await c.status() }
+    #expect(mock.refuseNextControl == 0)
+    // And the next conversation follows only after a pause (the Voxel needs a moment).
+    let t = Date()
+    _ = try await c.status()
+    _ = try await c.status()
+    #expect(Date().timeIntervalSince(t) >= VoxelClient.gap)
 }

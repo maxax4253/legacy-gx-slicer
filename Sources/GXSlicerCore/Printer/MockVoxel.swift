@@ -43,6 +43,19 @@ public final class MockVoxel: @unchecked Sendable {
         set { lock.withLock { _delay = newValue } }
     }
     private var _delay = 0.0
+    /// Like the real Voxel: for a moment after M602 a new M601 gets "Control failed".
+    public var settleTime: Double {
+        get { lock.withLock { _settle } }
+        set { lock.withLock { _settle = newValue } }
+    }
+    private var _settle = 0.0
+    private var settlesAt = Date.distantPast
+    /// For tests: the next this many M601s get "Control failed", whatever the timing.
+    public var refuseNextControl: Int {
+        get { lock.withLock { _refuse } }
+        set { lock.withLock { _refuse = newValue } }
+    }
+    private var _refuse = 0
     /// The last speed factor set with M220, in percent.
     public var speedPercent: Int { lock.withLock { _speed } }
     private var _speed = 100
@@ -201,11 +214,16 @@ public final class MockVoxel: @unchecked Sendable {
             }
             switch code {
             case "M601":
-                if lock.withLock({ _held }) { reply("CMD M601 Received.\nControl failed.\nok\n"); continue }
+                let refuse = lock.withLock { () -> Bool in
+                    if _refuse > 0 { _refuse -= 1; return true }
+                    return _held || Date() < settlesAt
+                }
+                if refuse { reply("CMD M601 Received.\nControl failed.\nok\n"); continue }
                 inSession = true
                 reply("CMD M601 Received.\nControl Success.\nok\n")
             case "M602":
                 inSession = false
+                lock.withLock { settlesAt = Date().addingTimeInterval(_settle) }
                 reply("CMD M602 Received.\nControl Release.\nok\n")
                 return
             case "M115": reply("CMD M115 Received.\nMachine Type: Monoprice Voxel\nMachine Name: \(machineName)\nFirmware: v2.2.1\nX: 150 Y: 150 Z: 150\nTool Count: 1\nok\n")

@@ -216,6 +216,23 @@ public final class VoxelClient: Sendable {
         }
     }
 
+    /// When this app's last conversation with each printer ended. The Voxel turns down a new
+    /// conversation that follows the last one too closely ("Control failed", as if another
+    /// program had it), so each one waits for `gap` after the previous.
+    nonisolated(unsafe) private static var lastEnd: [String: Date] = [:]
+    public nonisolated(unsafe) static var gap: TimeInterval = 1.2
+    /// How long to wait before asking again once when the printer says "Control failed".
+    public nonisolated(unsafe) static var busyRetryDelay: TimeInterval = 2.5
+    static func waitForGap(host: String, port: UInt16) {
+        let last = queues.withLock { lastEnd["\(host):\(port)"] }
+        guard let last else { return }
+        let wait = gap - Date().timeIntervalSince(last)
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+    }
+    static func noteEnd(host: String, port: UInt16) {
+        queues.withLock { lastEnd["\(host):\(port)"] = Date() }
+    }
+
     public static func isIPv4(_ s: String) -> Bool {
         let parts = s.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { p in
@@ -238,6 +255,8 @@ public final class VoxelClient: Sendable {
         return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 cont.resume(with: Result {
+                    VoxelClient.waitForGap(host: host, port: port)
+                    defer { VoxelClient.noteEnd(host: host, port: port) }
                     let c = try VoxelConnection(host: host, port: port, connectTimeout: 5, ioTimeout: 5)
                     let r = [try c.command("M119"), try c.command("M105"), try c.command("M27")]
                     return PrinterStatus.parse(m119: r[0], m105: r[1], m27: r[2])
@@ -260,6 +279,8 @@ public final class VoxelClient: Sendable {
     }
 
     private static func identifyNow(host: String, port: UInt16, timeout: TimeInterval) -> MachineInfo? {
+        waitForGap(host: host, port: port)
+        defer { noteEnd(host: host, port: port) }
         // Short timeout to find out whether anything answers; once it does, normal timeouts,
         // because a printer that's busy printing can be slow to reply.
         guard let c = try? VoxelConnection(host: host, port: port, connectTimeout: timeout, ioTimeout: 8) else { return nil }
@@ -374,22 +395,45 @@ public final class VoxelClient: Sendable {
         return try await withCheckedThrowingContinuation { cont in
             queue.async {
                 cont.resume(with: Result {
+                    defer { VoxelClient.noteEnd(host: host, port: port) }
+                    func open() throws -> VoxelConnection {
+                        VoxelClient.waitForGap(host: host, port: port)
+                        do {
+                            return try VoxelConnection(host: host, port: port, ioTimeout: 15)
+                        } catch {
+                            PrinterLog.write("\(host): can't connect: \(error.localizedDescription)")
+                            throw error
+                        }
+                    }
+                    /// Connects and takes control. Throws `.busy` if the printer says another
+                    /// program has control (the connection then just closes).
+                    func takeControl() throws -> VoxelConnection {
+                        let c = try open()
+                        do {
+                            try c.command("M601 S1")
+                        } catch PrinterError.busy {
+                            throw PrinterError.busy          // someone else's control: leave it alone
+                        } catch {
+                            PrinterLog.write("\(host): M601 failed: \(error.localizedDescription)")
+                            c.releaseControl()               // a late answer may still have given us control
+                            throw error
+                        }
+                        return c
+                    }
                     let c: VoxelConnection
                     do {
-                        c = try VoxelConnection(host: host, port: port, ioTimeout: 15)
-                    } catch {
-                        PrinterLog.write("\(host): can't connect: \(error.localizedDescription)")
-                        throw error
-                    }
-                    do {
-                        try c.command("M601 S1")
+                        c = try takeControl()
                     } catch PrinterError.busy {
-                        PrinterLog.write("\(host): M601 refused: Control failed (busy)")
-                        throw PrinterError.busy          // someone else's control: leave it alone
-                    } catch {
-                        PrinterLog.write("\(host): M601 failed: \(error.localizedDescription)")
-                        c.releaseControl()               // a late answer may still have given us control
-                        throw error
+                        // Often only the printer still finishing the last conversation: ask once
+                        // more after a pause before believing another program has it.
+                        PrinterLog.write("\(host): M601 refused (busy); asking once more")
+                        Thread.sleep(forTimeInterval: VoxelClient.busyRetryDelay)
+                        do {
+                            c = try takeControl()
+                        } catch PrinterError.busy {
+                            PrinterLog.write("\(host): M601 refused twice: Control failed (busy)")
+                            throw PrinterError.busy
+                        }
                     }
                     let started = Date()
                     defer {
