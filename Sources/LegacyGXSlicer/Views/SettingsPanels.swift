@@ -43,6 +43,34 @@ struct PrintSettingsPanel: View {
                 Stepper("Walls: \(state.settings.walls)", value: $state.settings.walls, in: 1...6)
             }
 
+            Section("Speed") {
+                HStack {
+                    Slider(value: Binding(
+                        get: { Double(state.settings.printSpeed) },
+                        set: { v in
+                            let s = Int(v)
+                            state.settings.speed = s == state.settings.defaultPrintSpeed ? nil : s
+                        }), in: Double(PrintSettings.speedChoices.lowerBound)...Double(PrintSettings.speedChoices.upperBound), step: 5)
+                    Text("\(state.settings.printSpeed) mm/s")
+                        .font(.system(size: 12).monospacedDigit())
+                        .frame(width: 62, alignment: .trailing)
+                }
+                HStack {
+                    Text(state.settings.speed == nil
+                         ? "\(state.settings.materialName)'s usual speed. Faster prints sooner, slower is neater."
+                         : "Usual for \(state.settings.materialName): \(state.settings.defaultPrintSpeed) mm/s.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if state.settings.speed != nil {
+                        Button("Reset") { state.settings.speed = nil }.controlSize(.small)
+                    }
+                }
+                Text("The first layer always prints slowly (15 mm/s) so it sticks.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("Bed adhesion") {
                 Picker("Adhesion", selection: $state.settings.adhesion) {
                     ForEach(PrintSettings.Adhesion.allCases, id: \.self) { Text($0.title).tag($0) }

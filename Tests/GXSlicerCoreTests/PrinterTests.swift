@@ -535,3 +535,44 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(p.link == .off)
     #expect(p.message == nil)
 }
+
+@MainActor
+@Test func speedChangesOnlyDuringAPrintAndWithinLimits() async throws {
+    let mock = try startMock(heat: 0.3, print: 30)
+    defer { mock.stop() }
+    let p = await onlineController(mock)
+    defer { p.disconnect() }
+    // Not printing: nothing is sent.
+    await p.setSpeed(120)
+    #expect(mock.speedPercent == 100)
+    #expect(p.speedPercent == 100)
+    #expect(!mock.commands.contains { $0.hasPrefix("M220") })
+    mock.storeFile(name: "cube.gx", gx: smallGX)
+    p.requestStartStored(name: "cube.gx")
+    await p.confirmStartStored("cube.gx")
+    try await waitUntil("printing", p) { p.status?.state.isActive == true }
+    await p.setSpeed(120)
+    #expect(mock.speedPercent == 120)
+    #expect(p.speedPercent == 120)
+    // Out of range is held to the limit.
+    await p.setSpeed(400)
+    #expect(mock.speedPercent == 150)
+    await p.setSpeed(10)
+    #expect(mock.speedPercent == 50)
+}
+
+@Test func speedSettingOverridesTheMaterialAndIsChecked() {
+    var s = PrintSettings()
+    #expect(s.printSpeed == 60)
+    s.speed = 80
+    #expect(s.printSpeed == 80)
+    #expect(s.problems.isEmpty)
+    if case .value(.number(let v))? = VoxelProfile.overrides(s)["speed_print"] { #expect(v == 80) } else { Issue.record("no speed sent to the slicer") }
+    s.speed = 400
+    #expect(!s.problems.isEmpty)
+    s.use(nil)
+    #expect(s.speed == nil)
+    // Settings saved before the speed setting existed still load.
+    let old = #"{"quality":"standard","material":"pla","infillPercent":15,"infillPattern":"grid","walls":2,"supports":"none","supportsFromBedOnly":true,"adhesion":"skirt"}"#
+    #expect((try? JSONDecoder().decode(PrintSettings.self, from: Data(old.utf8)))?.printSpeed == 60)
+}

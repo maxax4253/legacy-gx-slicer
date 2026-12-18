@@ -179,7 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A copy that's quitting (handing the printer back, which can take a while) isn't open:
         // wait for it to finish, then take over. Handing over to it would leave nothing open.
         let quittingPID = UserDefaults.standard.integer(forKey: AppDelegate.quittingKey)
+        var waited = false
         if quittingPID != 0, others.contains(where: { Int($0.processIdentifier) == quittingPID }) {
+            waited = true
             // Asked of the system directly: the running-apps list only updates between events.
             let until = Date().addingTimeInterval(45)
             while Date() < until, kill(pid_t(quittingPID), 0) == 0 { Thread.sleep(forTimeInterval: 0.2) }
@@ -195,10 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         PrinterLog.write("App opened (version \(version), process \(me))")
-        if quittingPID != 0 {
-            PrinterLog.write("  (waited for the copy that was quitting)")
-            UserDefaults.standard.removeObject(forKey: AppDelegate.quittingKey)
-        }
+        if waited { PrinterLog.write("  (waited for the copy that was quitting)") }
+        if quittingPID != 0 { UserDefaults.standard.removeObject(forKey: AppDelegate.quittingKey) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

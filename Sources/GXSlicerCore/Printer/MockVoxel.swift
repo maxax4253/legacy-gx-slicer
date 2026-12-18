@@ -43,6 +43,9 @@ public final class MockVoxel: @unchecked Sendable {
         set { lock.withLock { _delay = newValue } }
     }
     private var _delay = 0.0
+    /// The last speed factor set with M220, in percent.
+    public var speedPercent: Int { lock.withLock { _speed } }
+    private var _speed = 100
     public var timing: Timing {
         get { lock.withLock { _timing } }
         set { lock.withLock { _timing = newValue } }
@@ -268,6 +271,11 @@ public final class MockVoxel: @unchecked Sendable {
                     j.pausedTotal += Date().timeIntervalSince(p); j.pausedAt = nil; job = j; return ""
                 }
                 reply("CMD M24 Received.\n\(r)ok\n")
+            case "M220":
+                // Speed factor, as Marlin-style firmware takes it: M220 S<percent>.
+                let s = cmd.split(separator: " ").first { $0.hasPrefix("S") }.flatMap { Int($0.dropFirst()) }
+                if let s { lock.withLock { _speed = s } }
+                reply("CMD M220 Received.\n\(s == nil ? "Error: no speed given\n" : "")ok\n")
             case "M26":
                 lock.withLock {
                     if var j = job, !j.cancelled {

@@ -66,6 +66,10 @@ public struct PrintSettings: Codable, Equatable, Sendable {
     /// Overrides for the material's temperatures. nil = material default.
     public var nozzleTemp: Int?
     public var bedTemp: Int?
+    /// Override for the print speed in mm/s. nil = the material's or profile's speed.
+    public var speed: Int?
+    /// The speeds the Speed slider offers. The Voxel's own profile tops out around 100 mm/s.
+    public static let speedChoices = 20...120
     /// A saved filament profile in use (a copy of it). nil = the plain material defaults.
     public var profile: MaterialProfile?
 
@@ -74,7 +78,9 @@ public struct PrintSettings: Codable, Equatable, Sendable {
     public var effectiveNozzleTemp: Int { nozzleTemp ?? profile?.nozzleTemp ?? material.nozzleTemp }
     public var effectiveBedTemp: Int { bedTemp ?? profile?.bedTemp ?? material.bedTemp }
     public var fanPercent: Int { profile?.fanPercent ?? material.fanPercent }
-    public var printSpeed: Int { profile?.printSpeed ?? material.printSpeed }
+    public var printSpeed: Int { speed ?? profile?.printSpeed ?? material.printSpeed }
+    /// The speed the material or profile would use on its own.
+    public var defaultPrintSpeed: Int { profile?.printSpeed ?? material.printSpeed }
     public var density: Double { profile?.density ?? material.density }
     /// The filament's name for the summary: the profile's, or PLA / PETG.
     public var materialName: String { profile?.name ?? material.title }
@@ -85,6 +91,7 @@ public struct PrintSettings: Codable, Equatable, Sendable {
         if let p { material = p.base }
         nozzleTemp = nil
         bedTemp = nil
+        speed = nil
     }
 
     /// These settings with one model's own choices applied.
@@ -109,6 +116,9 @@ public struct PrintSettings: Codable, Equatable, Sendable {
         }
         if !(0...100).contains(infillPercent) { p.append("Infill must be between 0 and 100 %.") }
         if !(1...10).contains(walls) { p.append("Walls must be between 1 and 10.") }
+        if let speed, !MaterialProfile.speedRange.contains(speed) {
+            p.append("Speed must be between \(MaterialProfile.speedRange.lowerBound) and \(MaterialProfile.speedRange.upperBound) mm/s.")
+        }
         if let profile { p += profile.problems }
         return p
     }

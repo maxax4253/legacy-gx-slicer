@@ -361,6 +361,7 @@ public final class PrinterController {
             }
             startedEstimate = nil
             cancelRequested = false
+            if old != nil { speedPercent = 100 }
         } else if wasActive && !now.isActive {
             if cancelRequested { onEvent?(.cancelled(name: file)) } else { onEvent?(.finished(name: file)) }
             cancelRequested = false
@@ -513,6 +514,37 @@ public final class PrinterController {
     }
 
     public func dismissPending() { pending = nil }
+
+    // MARK: Speed during a print (acts when the user lets go of the control)
+
+    /// How far the running print's speed can be turned down or up, in percent.
+    public nonisolated static let liveSpeedRange = 50...150
+    /// The speed factor this app last set for the running print. Back to 100 for each new print.
+    public private(set) var speedPercent = 100
+
+    /// Changes the running print's speed. Only for a print under way; the printer keeps the
+    /// same path and temperatures, it just moves faster or slower.
+    public func setSpeed(_ percent: Int) async {
+        let percent = min(max(percent, Self.liveSpeedRange.lowerBound), Self.liveSpeedRange.upperBound)
+        guard isOnline, let c = client, status?.state.isActive == true else {
+            message = "The speed can only be changed during a print."
+            return
+        }
+        guard percent != speedPercent else { return }
+        activity = .sending("Changing speed…")
+        defer { activity = .idle }
+        do {
+            try await c.setSpeed(percent: percent)
+            speedPercent = percent
+            PrinterLog.write("Speed set to \(percent) %")
+            message = nil
+        } catch PrinterError.refused(_, let reply) {
+            PrinterLog.write("Speed change refused: \(reply)")
+            message = "The printer didn't accept the speed change. Its firmware may not support it; change the speed on the printer's screen instead."
+        } catch {
+            message = "Couldn't change the speed. \(error.localizedDescription)"
+        }
+    }
 
     // MARK: Pause (acts at once)
 

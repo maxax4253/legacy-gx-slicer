@@ -332,6 +332,15 @@ public final class VoxelClient: Sendable {
         try await session { c in _ = try c.command("M23 0:/user/\(storedName)") }
     }
 
+    /// Changes the running print's speed (M220 S<percent>), 50–150 %. Not yet checked on a
+    /// real Voxel: if its firmware doesn't take M220, the reply says so and nothing changes.
+    func setSpeed(percent: Int) async throws {
+        guard PrinterController.liveSpeedRange.contains(percent) else {
+            throw PrinterError.unsafe("speed \(percent) % is outside \(PrinterController.liveSpeedRange.lowerBound)–\(PrinterController.liveSpeedRange.upperBound) %")
+        }
+        try await session { c in _ = try c.command("M220 S\(percent)") }
+    }
+
     /// Resume reheats and moves the head.
     func resume() async throws { try await session { c in _ = try c.command("M24") } }
 

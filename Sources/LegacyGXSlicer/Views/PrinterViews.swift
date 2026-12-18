@@ -343,6 +343,9 @@ struct StatusBar: View {
                 .help(state.showCamera ? "Hide the camera" : "Show the printer's camera")
                 .disabled(state.cameraAddressHost == nil && !state.showCamera)
             }
+            if state.printer.isOnline, state.printer.status?.state.isActive == true {
+                SpeedButton()
+            }
             pauseResumeButton
             cancelButton
         }
@@ -576,6 +579,62 @@ private struct BusyNote: View {
                     .padding(.top, 2)
             }
             .font(.caption)
+        }
+    }
+}
+
+/// Turns the running print's speed down or up. The change is sent when the slider is let go.
+private struct SpeedButton: View {
+    @Environment(AppState.self) private var state
+    @State private var open = false
+    @State private var draft = 100.0
+    @State private var sendTask: Task<Void, Never>?
+
+    var body: some View {
+        let p = state.printer
+        Button { draft = Double(p.speedPercent); open.toggle() } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "gauge.with.dots.needle.50percent")
+                if p.speedPercent != 100 {
+                    Text("\(p.speedPercent) %").font(.system(size: 11, weight: .medium).monospacedDigit())
+                }
+            }
+        }
+        .help("Print speed: \(p.speedPercent) %")
+        .disabled(p.activity != .idle)
+        .popover(isPresented: $open, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Print speed").font(.headline)
+                    Spacer()
+                    Text("\(Int(draft)) %").font(.system(size: 13, weight: .semibold).monospacedDigit())
+                }
+                Slider(value: $draft,
+                       in: Double(PrinterController.liveSpeedRange.lowerBound)...Double(PrinterController.liveSpeedRange.upperBound),
+                       step: 10)
+                    .onChange(of: draft) { _, v in
+                        // Sent once the slider has been still for a moment (mouse or keyboard),
+                        // so a drag sends one change, not one for every step passed.
+                        sendTask?.cancel()
+                        sendTask = Task {
+                            try? await Task.sleep(for: .milliseconds(600))
+                            guard !Task.isCancelled, Int(v) != p.speedPercent else { return }
+                            await p.setSpeed(Int(v))
+                        }
+                    }
+                HStack {
+                    Button("Normal (100 %)") { draft = 100 }
+                        .disabled(p.speedPercent == 100 && draft == 100)
+                    Spacer()
+                    if p.activity != .idle { ProgressView().controlSize(.small) }
+                }
+                .controlSize(.small)
+                Text("Changes only this print, straight away. Same path and temperatures, just faster or slower. Going much faster can make prints rougher.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(width: 280)
         }
     }
 }
