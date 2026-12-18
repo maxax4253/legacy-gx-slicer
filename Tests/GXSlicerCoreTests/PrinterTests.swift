@@ -518,3 +518,20 @@ private final class ProgressLog: @unchecked Sendable {
     #expect(!q.addressLooksWrong)
     q.disconnect()
 }
+
+@MainActor
+@Test func disconnectingWhileConnectingStaysDisconnected() async throws {
+    // The printer is slow to answer; the user presses Disconnect meanwhile, and then the
+    // connection attempt fails. The failure must not bring back an error or start retrying.
+    let mock = try startMock()
+    defer { mock.stop() }
+    mock.replyDelay = 2
+    mock.controlHeldElsewhere = true
+    let p = PrinterController()
+    let attempt = Task { await p.connect(host: "127.0.0.1", port: mock.port) }
+    try await Task.sleep(for: .milliseconds(300))
+    p.disconnect()
+    await attempt.value
+    #expect(p.link == .off)
+    #expect(p.message == nil)
+}

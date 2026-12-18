@@ -70,7 +70,7 @@ struct ConnectPanel: View {
                     }
                     if state.cameraAvailability == .none {
                         HStack(spacing: 6) {
-                            Text("No camera found on this printer, so the camera button is hidden.")
+                            Text("No camera found. If your printer has one, switch it on in the printer's own settings (it can switch off after a restart). The camera button comes back by itself within a minute.")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             Button("Check Again") { state.checkForCamera(force: true) }

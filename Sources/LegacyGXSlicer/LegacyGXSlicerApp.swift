@@ -166,12 +166,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set when another copy of the app was already running: this one hands over and quits
     /// without ever talking to the printer (two copies would fight over its one control slot).
     nonisolated(unsafe) static var isDuplicate = false
+    /// The process id of a copy that's quitting, so a copy opened meanwhile waits for it.
+    static let quittingKey = "quittingProcess"
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let me = ProcessInfo.processInfo.processIdentifier
-        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            .filter { $0.processIdentifier != me && !$0.isTerminated }
-        if let other = others.first {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        var others: [NSRunningApplication] {
+            NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .filter { $0.processIdentifier != me && !$0.isTerminated }
+        }
+        // A copy that's quitting (handing the printer back, which can take a while) isn't open:
+        // wait for it to finish, then take over. Handing over to it would leave nothing open.
+        let quittingPID = UserDefaults.standard.integer(forKey: AppDelegate.quittingKey)
+        if quittingPID != 0, others.contains(where: { Int($0.processIdentifier) == quittingPID }) {
+            // Asked of the system directly: the running-apps list only updates between events.
+            let until = Date().addingTimeInterval(45)
+            while Date() < until, kill(pid_t(quittingPID), 0) == 0 { Thread.sleep(forTimeInterval: 0.2) }
+        }
+        if let other = others.first(where: { kill($0.processIdentifier, 0) == 0 }) {
             AppDelegate.isDuplicate = true
             other.activate()
             DispatchQueue.main.async { exit(0) }
@@ -182,6 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         PrinterLog.write("App opened (version \(version), process \(me))")
+        if quittingPID != 0 {
+            PrinterLog.write("  (waited for the copy that was quitting)")
+            UserDefaults.standard.removeObject(forKey: AppDelegate.quittingKey)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -208,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let state, !quitting else { return .terminateNow }
             quitting = true
             PrinterLog.write("Quitting: letting go of the printer")
+            UserDefaults.standard.set(Int(ProcessInfo.processInfo.processIdentifier), forKey: AppDelegate.quittingKey)
             state.stopCamera()
             let wait = state.printer.stopForQuit()
             DispatchQueue.global().async {

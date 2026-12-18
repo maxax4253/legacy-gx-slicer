@@ -161,6 +161,8 @@ final class AppState {
     var isSearchingPrinters = false
     /// Looks for the saved printer while its address doesn't lead to it.
     var findPrinterTask: Task<Void, Never>?
+    /// Looks for the camera again now and then while none is found (it may be switched on later).
+    var cameraRecheckTask: Task<Void, Never>?
     var searchedOnce = false
 
     // Camera
@@ -739,6 +741,8 @@ extension AppState {
     func disconnectPrinter() {
         findPrinterTask?.cancel()
         findPrinterTask = nil
+        cameraRecheckTask?.cancel()
+        cameraRecheckTask = nil
         printer.disconnect()
     }
 

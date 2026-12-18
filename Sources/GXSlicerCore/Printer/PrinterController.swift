@@ -164,8 +164,10 @@ public final class PrinterController {
         disconnect()
         let host = host.trimmingCharacters(in: .whitespaces)
         PrinterLog.write("Connecting to \(host):\(port)")
+        var attempt: VoxelClient?
         do {
             let c = try VoxelClient(host: host, port: port)
+            attempt = c
             client = c
             self.host = host
             self.port = port
@@ -181,6 +183,8 @@ public final class PrinterController {
             guard client === c else { return }
             startPolling()
         } catch {
+            // Replaced meanwhile (Disconnect, or connecting somewhere else): leave the new state alone.
+            if let attempt, client !== attempt { return }
             message = error.localizedDescription
             noteFailure(error)
             if case .badAddress = error as? PrinterError { client = nil; link = .off; return }
@@ -217,6 +221,7 @@ public final class PrinterController {
     public func disconnect() {
         if client != nil { PrinterLog.write("Disconnecting") }
         addressLooksWrong = false
+        message = nil
         pollTask?.cancel()
         pollTask = nil
         uploadTask?.cancel()

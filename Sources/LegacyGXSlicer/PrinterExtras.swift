@@ -101,6 +101,8 @@ extension AppState {
     func forgetPrinter() {
         findPrinterTask?.cancel()
         findPrinterTask = nil
+        cameraRecheckTask?.cancel()
+        cameraRecheckTask = nil
         printer.disconnect()
         remembersPrinter = false
         rememberedPrinterName = nil
@@ -196,12 +198,30 @@ extension AppState {
         if useSimulatedPrinter || cameraPort != 0 { cameraAvailability = .available; return }
         if !force, cameraAvailability == .available || cameraAvailability == .checking { return }
         guard let host = cameraHost else { return }
-        cameraAvailability = .checking
+        // A recheck while none is found stays quiet, so the camera button doesn't flicker.
+        if cameraAvailability != .none { cameraAvailability = .checking }
         Task {
             let (port, results) = await PrinterCamera.search(host: host)
             guard cameraHost == host else { return }
             cameraReport = PrinterCamera.describe(results)
-            if let port { foundCameraPort = port } else { cameraAvailability = .none }
+            if let port { foundCameraPort = port } else { cameraAvailability = .none; recheckCameraLater() }
+        }
+    }
+
+    /// The camera can be switched on at the printer at any time (and some printers switch it off
+    /// when restarted), so while none is found, look again every minute. Asking a port nothing
+    /// listens on costs the printer nothing; the control port is never touched.
+    private func recheckCameraLater() {
+        guard cameraRecheckTask == nil else { return }
+        cameraRecheckTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, !Task.isCancelled else { return }
+                guard self.cameraAvailability == .none, self.cameraHost != nil,
+                      self.printer.isOnline || self.printer.isWatchOnly else { break }
+                self.checkForCamera(force: true)
+            }
+            self?.cameraRecheckTask = nil
         }
     }
 
@@ -248,6 +268,7 @@ extension AppState {
                     startCamera()
                 } else {
                     cameraAvailability = .none
+                    recheckCameraLater()
                     cameraState = .failed("No picture from \(host). \(PrinterCamera.describe(results)).")
                 }
             }
@@ -350,7 +371,8 @@ extension AppState {
     private func addTimelapseFrame() {
         guard let t = timelapse, let a = cameraAddress else { return }
         Task {
-            let jpeg: Data? = (try? await PrinterCamera.snapshot(host: a.host, port: a.port)) ?? cameraFrame
+            let live = cameraState == .live ? cameraFrame : nil
+            let jpeg: Data? = if let live { live } else { (try? await PrinterCamera.snapshot(host: a.host, port: a.port)) ?? cameraFrame }
             if let jpeg { try? t.recorder.add(jpeg: jpeg) }
         }
     }
