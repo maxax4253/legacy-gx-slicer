@@ -20,7 +20,3 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-------------------------------------------------------------------------------
-This licence covers Legacy GX Slicer's own code. CuraEngine and its libraries in
-vendor/curaengine/ keep their own licences (AGPL-3.0, LGPL-3.0, Apache-2.0 and
-others); see licenses/THIRD-PARTY-NOTICES.txt.
