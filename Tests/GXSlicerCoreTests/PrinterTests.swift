@@ -149,6 +149,7 @@ private func startMock(heat: Double = 0.3, print: Double = 1.0) throws -> MockVo
 private func onlineController(_ mock: MockVoxel) async -> PrinterController {
     let p = PrinterController()
     p.pollInterval = .milliseconds(100)
+    p.printingPollInterval = nil
     await p.connect(host: "127.0.0.1", port: mock.port)
     return p
 }
@@ -313,6 +314,7 @@ private final class ProgressLog: @unchecked Sendable {
     var events = [PrinterController.Event]()
     pc.onEvent = { events.append($0) }
     pc.pollInterval = .milliseconds(150)
+    pc.printingPollInterval = nil
     await pc.connect(host: "127.0.0.1", port: mock.port)
     mock.startFromPrinterScreen(name: "cube.gx", gx: smallGX)
     for _ in 0..<100 where events.isEmpty { try await Task.sleep(for: .milliseconds(200)) }

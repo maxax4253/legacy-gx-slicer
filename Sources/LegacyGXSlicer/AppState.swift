@@ -189,7 +189,8 @@ final class AppState {
     var cameraReport: String?
     enum CameraAvailability { case unknown, checking, available, none }
     var isFindingCamera = false
-    var cameraAtPrintStart: Bool = UserDefaults.standard.object(forKey: "cameraAtPrintStart") as? Bool ?? true {
+    /// Off by default: a camera streaming for a whole print is extra work for the printer.
+    var cameraAtPrintStart: Bool = UserDefaults.standard.object(forKey: "cameraAtPrintStart") as? Bool ?? false {
         didSet { UserDefaults.standard.set(cameraAtPrintStart, forKey: "cameraAtPrintStart") }
     }
     var timelapseOn: Bool = UserDefaults.standard.bool(forKey: "timelapse") {

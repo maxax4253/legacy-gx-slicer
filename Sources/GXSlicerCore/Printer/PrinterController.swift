@@ -145,7 +145,13 @@ public final class PrinterController {
         default: addressLooksWrong = false
         }
     }
-    public var pollInterval: Duration = .seconds(2)
+    /// How often the status is read. Each read is a whole conversation (connect, take control,
+    /// ask, give control back), and the Voxel's firmware copes badly with many of them, so this
+    /// is unhurried, more so during a print: progress there moves slowly anyway.
+    public var pollInterval: Duration = .seconds(5)
+    public var printingPollInterval: Duration? = .seconds(10)
+    /// When the log last said the printer was fine.
+    private var lastHeartbeat = Date.distantPast
 
     public init() {}
 
@@ -231,7 +237,11 @@ public final class PrinterController {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                try? await Task.sleep(for: self.failures > 2 ? .seconds(5) : self.pollInterval)
+                let active = self.status?.state.isActive ?? false
+                let normal = active ? (self.printingPollInterval ?? self.pollInterval) : self.pollInterval
+                // Busy with another program: ask gently, it frees up by itself or not at all.
+                let wait = self.isBusy ? max(normal, .seconds(15)) : self.failures > 2 ? max(normal, .seconds(5)) : normal
+                try? await Task.sleep(for: wait)
                 if Task.isCancelled { return }
                 await self.refresh()
             }
@@ -244,7 +254,21 @@ public final class PrinterController {
         do {
             let s = try await c.status()
             guard client === c else { return }
+            let before = status?.state
+            if failures > 0 { PrinterLog.write("Printer answering again after \(failures) failed check(s)") }
             update(s)
+            if s.state != before {
+                PrinterLog.write("Printer is \(s.state.title.lowercased())\(s.currentFile.map { ": \($0)" } ?? "")")
+            }
+            if Date().timeIntervalSince(lastHeartbeat) >= 300 {
+                lastHeartbeat = Date()
+                var parts = ["Still fine: \(s.state.title.lowercased())"]
+                if let p = s.progress, s.state.isActive { parts.append("\(Int(p * 100)) %") }
+                if let l = s.layer, let n = s.layerTotal, s.state.isActive { parts.append("layer \(l) of \(n)") }
+                if let t = s.nozzle { parts.append("nozzle \(Int(t)) °C") }
+                if let b = s.bed { parts.append("bed \(Int(b)) °C") }
+                PrinterLog.write(parts.joined(separator: ", "))
+            }
             failures = 0
             addressLooksWrong = false
             isBusy = false
@@ -257,6 +281,9 @@ public final class PrinterController {
         } catch {
             guard client === c else { return }
             failures += 1
+            if failures == 1 || failures % 20 == 0 {
+                PrinterLog.write("Status check failed (\(failures) in a row): \(error.localizedDescription)")
+            }
             noteFailure(error)
             if case .wrongDevice = error as? PrinterError { message = error.localizedDescription }
             if error as? PrinterError == .busy {
@@ -282,11 +309,17 @@ public final class PrinterController {
         do {
             let s = try await c.statusWithoutControl()
             guard client === c, isBusy else { return }
-            if case .unknown = s.state { isWatchOnly = false; return }
+            if case .unknown = s.state {
+                if isWatchOnly || failures == 1 { PrinterLog.write("Status without control: no answer the app understands") }
+                isWatchOnly = false
+                return
+            }
+            if !isWatchOnly { PrinterLog.write("Watching only: the printer answers status without control") }
             update(s)
             isWatchOnly = true
         } catch {
             guard client === c else { return }
+            if isWatchOnly || failures == 1 { PrinterLog.write("Status without control refused: \(error.localizedDescription)") }
             isWatchOnly = false
         }
     }
