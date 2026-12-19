@@ -111,6 +111,8 @@ settings are built in.
 **[Download the latest release](https://github.com/maxax4253/legacy-gx-slicer/releases/latest)**: open the `.dmg` and drag
 Legacy GX Slicer onto Applications. It needs a Mac with Apple silicon and macOS 15 or later.
 
+It's Mac-only: there's no Windows or Linux version. On those, use Flashforge's own FlashPrint.
+
 The app isn't notarized by Apple yet, so macOS refuses to open it the first time. Go to
 **System Settings › Privacy & Security**, scroll down and click **Open Anyway**. You only do this once.
 
